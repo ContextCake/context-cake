@@ -42,11 +42,12 @@
     "electron-builder": "^26.18.0"
   },
   "overrides": {
+    "tar": "^8.1.8",
     "@electron/universal": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.13"
     },
     "app-builder-lib": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.13"
     }
   }
 }

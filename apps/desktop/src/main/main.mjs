@@ -22,6 +22,8 @@ import { resolveRevealTarget } from './reveal.mjs'
 import { flushSettings, flushSettingsSync, markSettingsDirty, readSettings, resetSettings, writeLocalSettings, writeSettings } from './settings.mjs'
 import { createAuthManager } from './auth.mjs'
 import {
+  applyPulledProfiles,
+  applyPulledSources,
   combineManifestSources,
   createSettingsSync,
   overlaySyncShadow,
@@ -32,6 +34,8 @@ import { loadSupabaseConfig } from './supabase-config.mjs'
 import { checkForUpdatesFromRenderer, getUpdateStatus, initUpdater, installNow, registerRendererUpdates } from './updater.mjs'
 import { isEngineOrigin } from './navigation.mjs'
 import { createTrustedWindowRegistry, registerTrustedIpc } from './trusted-windows.mjs'
+import { createRejectionHandler } from './process-errors.mjs'
+import { applySessionPolicy } from './session-policy.mjs'
 import { getCliStatus, installCli } from './cli-install.mjs'
 import { reportFirstLaunch } from './install-metrics.mjs'
 import { readPackageType } from './package-type.mjs'
@@ -47,6 +51,10 @@ let localGrafana = null
 function exitAfterObservability(code) {
   if (!localGrafana) return app.exit(code)
   void localGrafana.stop().catch(() => {}).finally(() => app.exit(code))
+}
+
+function logStackFailure(err) {
+  console.error(`[contextcake] local diagnostics could not start: ${err?.message ?? err}`)
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -90,8 +98,19 @@ function handleFatal(err) {
   exitAfterObservability(1)
 }
 
+// An uncaught exception leaves the process in an unknown state, so it stays
+// fatal. A rejected promise after boot is one failed operation: log it and keep
+// the app open. Boot failures reach handleFatal through whenReady's catch.
+let booted = false
 process.on('uncaughtException', handleFatal)
-process.on('unhandledRejection', handleFatal)
+process.on('unhandledRejection', createRejectionHandler({
+  isBooted: () => booted,
+  fatal: handleFatal,
+  log: (message) => {
+    try { engineLog?.logEvent(message) } catch { /* log unavailable */ }
+    console.error(`[contextcake] ${message}`)
+  },
+}))
 
 // Pin the app name BEFORE anything reads a userData path (the single-instance
 // lock below already does). Electron otherwise derives the name from
@@ -524,7 +543,6 @@ function reportEngineRestartFailure(err) {
   }
   const parent = win && !win.isDestroyed() ? win : null
   const shown = parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)
-  // A rejected dialog promise on the main process is the fatal handler.
   shown.catch(() => { /* the window went away mid-prompt */ })
 }
 
@@ -611,7 +629,7 @@ function handleEngineCrash(err, { code = null } = {}) {
       }
     }).catch((relaunchErr) => {
       // relaunchEngine reports its own failures; an unexpected rejection here
-      // must not reach unhandledRejection, which is the fatal handler.
+      // belongs in the engine log with the rest of the crash trail.
       engineLog?.logEvent(`crash-triggered relaunch threw: ${relaunchErr?.message ?? relaunchErr}`)
     })
   }, decision.backoffMs)
@@ -785,13 +803,14 @@ function applyPulledManifest(settings) {
   const incomingSources = Array.isArray(settings?.sources) ? settings.sources : null
   const profiles = safeProfiles(settings?.profiles)
   const mutation = service.mutateManifest((current) => {
-    const layers = incomingSources ? incomingSources.filter(sourceIsRunnable) : current.layers
-    const pendingSources = incomingSources ? incomingSources.filter((source) => !sourceIsRunnable(source)) : current.pendingSources
+    const applied = incomingSources ? applyPulledSources(incomingSources, current.layers, sourceIsRunnable) : null
+    const layers = applied ? applied.layers : current.layers
+    const pendingSources = applied ? applied.pendingSources : current.pendingSources
     const next = {
       ...current,
       ...(layers ? { layers } : {}),
       ...(pendingSources?.length ? { pendingSources, pendingSourcesOwnerUserId: currentUserId } : {}),
-      ...(profiles ? { profiles, profilesOwnerUserId: currentUserId } : {}),
+      ...(profiles ? { profiles: applyPulledProfiles(profiles, current.profiles), profilesOwnerUserId: currentUserId } : {}),
     }
     if (!pendingSources?.length) {
       delete next.pendingSources
@@ -1100,9 +1119,9 @@ for (const action of ['status','setup','start','stop','restart','disable','clear
   handleTrustedIpc(`observability:${action}`, async ({ window }, options) => {
     if (!localGrafana) return { state: 'unavailable', enabled: false }
     if (action === 'status') return localGrafana.refresh()
-    if (action === 'setup' || action === 'start') { void localGrafana.start({ enable: action === 'setup' }); return localGrafana.status() }
+    if (action === 'setup' || action === 'start') { localGrafana.start({ enable: action === 'setup' }).catch(logStackFailure); return localGrafana.status() }
     if (action === 'stop') return localGrafana.stop()
-    if (action === 'restart') { await localGrafana.stop(); void localGrafana.start(); return localGrafana.status() }
+    if (action === 'restart') { await localGrafana.stop(); localGrafana.start().catch(logStackFailure); return localGrafana.status() }
     if (action === 'disable') return localGrafana.disable()
     if (action === 'docker') { if (await shell.openPath('/Applications/Docker.app')) throw new Error('DOCKER_OPEN_FAILED'); return localGrafana.status() }
     if (action === 'clear') {
@@ -1996,7 +2015,11 @@ async function smokeCheck() {
     const heapLimitBytes = status?.memoryDetail?.heapLimitBytes
     const okHeapDetail = typeof heapLimitBytes === 'number' && heapLimitBytes > 1024 * 1024 * 1024
     const okEngineLog = engineLog !== null && fs.existsSync(engineLog.path) && fs.statSync(engineLog.path).size > 0
-    if (res.ok && unauth.status === 401 && okName && okHeapDetail && okEngineLog) {
+    const csp = await win.webContents.executeJavaScript(
+      "fetch(location.href).then((r) => r.headers.get('content-security-policy'))",
+    )
+    const okCsp = typeof csp === 'string' && csp.includes("script-src 'self'")
+    if (res.ok && unauth.status === 401 && okName && okHeapDetail && okEngineLog && okCsp) {
       console.log(
         `SMOKE OK ${service.origin} api=200 unauth=401 userData=${userDataName}`
         // The release smoke of the installed .deb requires sandbox=on: CI's
@@ -2013,7 +2036,7 @@ async function smokeCheck() {
     } else {
       console.error(
         `SMOKE FAIL api=${res.status} unauth=${unauth.status} userData=${app.getPath('userData')} expected=${userDataCheck.expected}`
-        + ` heapDetail=${okHeapDetail} engineLog=${okEngineLog}`,
+        + ` heapDetail=${okHeapDetail} engineLog=${okEngineLog} csp=${okCsp}`,
       )
       shutdownEngine()
       flushSettingsSync()
@@ -2049,13 +2072,14 @@ app.whenReady().then(async () => {
     callback({ cancel: details.resourceType === 'subFrame'
       && !isEngineOrigin(details.url, localGrafana?.status().origin) })
   })
+  applySessionPolicy(session.defaultSession, () => service?.origin)
   // Local Grafana is a macOS feature for now: it expects Docker Desktop, and the
   // console hides it elsewhere. With no stack, every observability IPC answers
   // `unavailable`.
   if (process.platform === 'darwin') {
     localGrafana = createLocalGrafana({ directory: configDir(), ...(app.isPackaged ? { provisioningPath: path.join(process.resourcesPath, 'engine', 'observability', 'provisioning') } : {}) })
     await localGrafana.load()
-    void localGrafana.start()
+    localGrafana.start().catch(logStackFailure)
   }
   nativeTheme.on('updated', () => sendToRenderer('preferences:changed', desktopPreferencesSnapshot()))
   await initializeAccounts()
@@ -2080,6 +2104,7 @@ app.whenReady().then(async () => {
   }
   installApplicationMenu()
   reportAnonymousFirstLaunch().catch(() => {})
+  booted = true
   if (process.env.CC_SMOKE === '1') await smokeCheck()
 }).catch(handleFatal)
 

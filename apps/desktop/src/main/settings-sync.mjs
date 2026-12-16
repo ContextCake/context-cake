@@ -18,9 +18,15 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 const MAX_SYNC_JSON = 1_000_000
 const MAX_DECODE_PASSES = 8
 const SOURCE_KEYS = new Set([
-  'args', 'cache', 'command', 'credential', 'kind', 'keychain', 'level', 'name',
-  'origin', 'path', 'ref', 'repo', 'source', 'subdir', 'tokenEnv',
+  'apiBase', 'args', 'auth', 'cache', 'command', 'credential', 'git', 'kind', 'keychain',
+  'level', 'live', 'name', 'origin', 'path', 'paths', 'ref', 'repo', 'source', 'subdir', 'tokenEnv',
 ])
+// Layer fields that stay on the Mac that set them: `auth` names a local
+// credential, and `live`/`git` make a local folder a git write target. They are
+// uploaded as scrub markers, and a pull never adds, changes or removes them.
+// `apiBase` and `paths` do travel; a token is still only sent to the host it is
+// bound to, and configuring a pending source confirms a non-default apiBase.
+const MACHINE_LOCAL_SOURCE_FIELDS = { auth: 'secret', git: 'execution', live: 'execution' }
 const CACHE_KEYS = new Set(['dir', 'ttlSeconds'])
 const PROFILE_KEYS = new Set(['active', 'id', 'label', 'name', 'preferences', 'sources'])
 const MANIFEST_PROFILE_KEYS = new Set(['label', 'layers', 'preferences'])
@@ -199,6 +205,68 @@ export function scrubSettings(value, key = '') {
   return out
 }
 
+function scrubMachineLocalFields(sources) {
+  return sources.map((source) => {
+    const out = { ...source }
+    for (const [field, kind] of Object.entries(MACHINE_LOCAL_SOURCE_FIELDS)) {
+      if (out[field] !== undefined && out[field] !== null) out[field] = scrubMarker(kind)
+    }
+    return out
+  })
+}
+
+function scrubSourceLists(settings) {
+  const out = { ...settings }
+  if (out.sources !== undefined) out.sources = scrubMachineLocalFields(out.sources)
+  if (out.profiles && !Array.isArray(out.profiles)) {
+    out.profiles = Object.fromEntries(Object.entries(out.profiles).map(([name, profile]) => (
+      [name, { ...profile, layers: scrubMachineLocalFields(profile.layers) }]
+    )))
+  }
+  return out
+}
+
+function withLocalFields(source, local) {
+  if (!local) return source
+  const out = { ...source }
+  for (const field of Object.keys(MACHINE_LOCAL_SOURCE_FIELDS)) {
+    if (local[field] === undefined) delete out[field]
+    else out[field] = local[field]
+  }
+  return out
+}
+
+/**
+ * Turn pulled source metadata into what this Mac's manifest should hold.
+ * Machine-local fields always come from the layer already here. A GitHub layer
+ * already running here keeps running, against the apiBase it already uses.
+ */
+export function applyPulledSources(incoming, currentLayers = [], isRunnable = () => true) {
+  const local = new Map((currentLayers ?? []).map((layer) => [layer?.name, layer]))
+  const layers = []
+  const pendingSources = []
+  for (const source of incoming) {
+    const existing = local.get(source?.name)
+    const next = withLocalFields(source, existing)
+    if (existing?.source === 'github' && next.source === 'github' && typeof next.repo === 'string') {
+      if (existing.apiBase === undefined) delete next.apiBase
+      else next.apiBase = existing.apiBase
+      layers.push(next)
+    } else if (isRunnable(next)) layers.push(next)
+    else pendingSources.push(next)
+  }
+  return { layers, pendingSources }
+}
+
+/** The same preservation for the layers inside pulled profiles. */
+export function applyPulledProfiles(incoming, currentProfiles = {}) {
+  return Object.fromEntries(Object.entries(incoming).map(([name, profile]) => {
+    if (!Array.isArray(profile?.layers)) return [name, profile]
+    const local = new Map((currentProfiles?.[name]?.layers ?? []).map((layer) => [layer?.name, layer]))
+    return [name, { ...profile, layers: profile.layers.map((layer) => withLocalFields(layer, local.get(layer?.name))) }]
+  }))
+}
+
 /** Only approved settings metadata can enter the payload at all. */
 export function selectSyncSettings(settings) {
   const selected = {}
@@ -236,7 +304,7 @@ function overlayLocalValue(remote, local) {
   }
   if (!local || typeof local !== 'object') return local
   if (isMarker(local)) return local
-  const remoteObject = remote && typeof remote === 'object' && !Array.isArray(remote) ? remote : {}
+  const remoteObject = remote && typeof remote === 'object' && !Array.isArray(remote) && !isMarker(remote) ? remote : {}
   const out = { ...remoteObject }
   for (const [key, value] of Object.entries(local)) {
     assertAllowedKey(key)
@@ -413,7 +481,7 @@ export function assertSafeLocalSettings(value, key = '') {
 export function prepareSyncPayload(settings) {
   const selected = selectSyncSettings(settings)
   assertSettingsShape(selected)
-  const payload = scrubSettings(selected)
+  const payload = scrubSettings(scrubSourceLists(selected))
   assertSafeSyncPayload(payload)
   if (JSON.stringify(payload).length > MAX_SYNC_JSON) throw new Error('Settings sync payload is too large.')
   return payload

@@ -34,6 +34,18 @@ extraResources:
   - from: build/supabase-config.json
     to: supabase-config.json
 
+# Electron features the packaged app does not use are switched off in the
+# binary. runAsNode stays on: the `contextcake` CLI shim depends on it.
+electronFuses:
+  runAsNode: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+  # Flipping fuses invalidates the ad-hoc signature arm64 needs to launch.
+  resetAdHocDarwinSignature: true
+
 # Artifact names come from scripts/release-platforms.mjs (mac-arm64, mac-x64).
 # Both patterns are set explicitly: electron-builder's defaults drop the arch
 # from an x64 DMG, which would give Intel a name no release tool expects.

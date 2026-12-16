@@ -141,6 +141,25 @@ test('every non-macOS build only notifies, whatever package it came from', async
   assert.equal(autoUpdater.autoDownload, true)
 })
 
+test('an older release is never offered or installed', async () => {
+  autoUpdater.allowDowngrade = true
+  feed.latest = '0.6.0'
+  dialogAnswer.response = 0
+  const installs = calls.install
+  try {
+    await updater.checkInteractive(null)
+    assert.equal(autoUpdater.allowDowngrade, false)
+    assert.equal(boxes.at(-1).message, "You're up to date.")
+    assert.equal(calls.install, installs)
+  } finally {
+    feed.latest = '0.7.5'
+    dialogAnswer.response = 1
+  }
+  assert.equal(updater.isNewer('0.10.0', '0.9.3'), true)
+  assert.equal(updater.isNewer('0.9.3', '0.10.0'), false)
+  assert.equal(updater.isNewer('1.0.0', '1.0.0-beta.1'), true)
+})
+
 test('unpackaged development builds remain unsupported even with metadata', async () => {
   app.isPackaged = false
   const before = { ...calls }

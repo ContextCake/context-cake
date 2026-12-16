@@ -26,6 +26,21 @@ function notifyOnly() {
   return app.isPackaged && process.platform !== 'darwin'
 }
 
+// Release versions are x.y.z, optionally with a prerelease suffix, which sorts
+// below the same x.y.z without one.
+export function isNewer(candidate, current) {
+  const parse = (version) => {
+    const [core, ...pre] = String(version).split('-')
+    return [...core.split('.').map(Number), pre.length ? 0 : 1]
+  }
+  const a = parse(candidate)
+  const b = parse(current)
+  for (let i = 0; i < 4; i += 1) {
+    if (a[i] !== b[i]) return a[i] > b[i]
+  }
+  return false
+}
+
 export function releaseUrl(version) {
   return `https://github.com/ContextCake/context-cake/releases/tag/app-v${version}`
 }
@@ -33,6 +48,8 @@ export function releaseUrl(version) {
 // Set before every check, not once: autoDownload defaults to true, and a manual
 // check can run while automatic checks (initUpdater) are switched off.
 function configureUpdater() {
+  // Never move to an older build, whatever the feed says.
+  autoUpdater.allowDowngrade = false
   if (notifyOnly()) {
     autoUpdater.autoDownload = false
     autoUpdater.autoInstallOnAppQuit = false
@@ -133,7 +150,7 @@ export async function checkInteractive(win) {
     configureUpdater()
     const result = await autoUpdater.checkForUpdates()
     const latest = result?.updateInfo?.version
-    if (!latest || latest === app.getVersion()) {
+    if (!latest || result.isUpdateAvailable === false || !isNewer(latest, app.getVersion())) {
       await dialog.showMessageBox(win, {
         type: 'info',
         message: `You're up to date.`,

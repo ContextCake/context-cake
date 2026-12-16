@@ -182,6 +182,23 @@ function normalizeTokenEntry(entry) {
 // layer then reads anonymously, so a public repo still works and a private one
 // degrades to the adapter's warn-and-continue path.
 export function resolveTokenState(layer, tokens = {}, { host } = {}) {
+  const state = resolveNamedToken(layer, tokens, host);
+  // The right host over plain http still puts the token on the wire.
+  if (state.secret && !hasSafeTransport(layer)) return { secret: null, state: "host-mismatch", alias: state.alias };
+  return state;
+}
+
+function hasSafeTransport(layer) {
+  if ((layer.source ?? "okf-local") !== "github" || !layer.apiBase) return true;
+  try {
+    const url = new URL(layer.apiBase);
+    return url.protocol === "https:" || isLoopbackHost(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function resolveNamedToken(layer, tokens, host) {
   const target = host === undefined ? authTargetHost(layer) : host;
   const auth = layer.auth;
   if (auth == null) return { secret: null, state: "anonymous", alias: null };

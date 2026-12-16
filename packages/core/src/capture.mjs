@@ -94,6 +94,15 @@ const CREDENTIAL_PATTERNS = [
   // "eyJ" inside it. Callers only use .test().
   { name: "jwt", regex: { test: looksLikeJwt } },
   { name: "bearer-token", regex: /bearer\s+[A-Za-z0-9._-]{20,}/i },
+  // The provider shapes control/redact.mjs scrubs, held to real token lengths
+  // and a word boundary: a false hit here rejects the whole capture.
+  { name: "github-token", regex: /\bgithub_pat_[A-Za-z0-9_]{22,}/ },
+  { name: "gitlab-token", regex: /\bglpat-[A-Za-z0-9_-]{20,}/ },
+  { name: "npm-token", regex: /\bnpm_[A-Za-z0-9]{30,}/ },
+  { name: "llm-api-key", regex: /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/ },
+  { name: "aws-session-key", regex: /\bASIA[A-Z0-9]{16}/ },
+  { name: "authorization-header", regex: /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:basic|token|apikey)\s+[A-Za-z0-9._~+/=-]{16,}/i },
+  { name: "url-password", regex: /\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s/@:]{0,256}:[^\s/@]{6,256}@/i },
   { name: "private-key", regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
   // Env/assignment style, quoted OR unquoted: quoted needs 12+ chars; unquoted
   // needs a 20+ char no-whitespace blob so ordinary prose ("token = expired")

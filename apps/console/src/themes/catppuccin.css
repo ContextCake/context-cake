@@ -16,6 +16,8 @@
      layer-team                         teal     #179299  | teal     #94e2d5
      layer-personal                     yellow   #df8e1d  | yellow   #f9e2af
      conflict                           peach    #fe640b  | peach    #fab387 */
+/* faint/caption/body: where the official tone misses WCAG AA on the console's
+   surfaces, it is mixed toward this family's ink (see contrast.test.ts). */
 
 :root[data-palette="catppuccin"][data-theme="light"],
 .cc-theme-swatch[data-palette="catppuccin"][data-theme="light"] {
@@ -26,8 +28,8 @@
   --cc-canvas-bg: #eff1f5;
   --cc-ink: #4c4f69;
   --cc-body: #5c5f77;
-  --cc-caption: #6c6f85;
-  --cc-faint: #8c8fa1;
+  --cc-caption: color-mix(in srgb, #6c6f85 60%, #4c4f69);
+  --cc-faint: color-mix(in srgb, #8c8fa1 36%, #4c4f69);
   --cc-layer-company: #1e66f5;
   --cc-layer-team: #179299;
   --cc-layer-personal: #df8e1d;
@@ -44,8 +46,8 @@
   --cc-canvas-bg: #11111b;
   --cc-ink: #cdd6f4;
   --cc-body: #bac2de;
-  --cc-caption: #a6adc8;
-  --cc-faint: #7f849c;
+  --cc-caption: color-mix(in srgb, #a6adc8 92%, #cdd6f4);
+  --cc-faint: color-mix(in srgb, #7f849c 52%, #cdd6f4);
   --cc-layer-company: #89b4fa;
   --cc-layer-team: #94e2d5;
   --cc-layer-personal: #f9e2af;

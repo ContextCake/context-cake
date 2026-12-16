@@ -19,6 +19,8 @@
      layer-team                         hue-4 (green)       #50a14f  | hue-4 (green)              #98c379
      layer-personal                     hue-6-2 (orange 2)  #c18401  | hue-6-2 (orange 2)         #e5c07b
      conflict                           hue-5 (red 1)       #e45649  | hue-5 (red 1)              #e06c75 */
+/* faint/caption/body: where the official tone misses WCAG AA on the console's
+   surfaces, it is mixed toward this family's ink (see contrast.test.ts). */
 
 :root[data-palette="one"][data-theme="light"],
 .cc-theme-swatch[data-palette="one"][data-theme="light"] {
@@ -29,8 +31,8 @@
   --cc-canvas-bg: #fafafa;
   --cc-ink: #383a42;
   --cc-body: #424243;
-  --cc-caption: #696c77;
-  --cc-faint: #a0a1a7;
+  --cc-caption: color-mix(in srgb, #696c77 86%, #383a42);
+  --cc-faint: color-mix(in srgb, #a0a1a7 46%, #383a42);
   --cc-layer-company: #4078f2;
   --cc-layer-team: #50a14f;
   --cc-layer-personal: #c18401;
@@ -46,9 +48,9 @@
   --cc-header-bg: #21252b;
   --cc-canvas-bg: #21252b;
   --cc-ink: #d7dae0;
-  --cc-body: #abb2bf;
-  --cc-caption: #828997;
-  --cc-faint: #5c6370;
+  --cc-body: color-mix(in srgb, #abb2bf 76%, #d7dae0);
+  --cc-caption: color-mix(in srgb, #828997 38%, #d7dae0);
+  --cc-faint: color-mix(in srgb, #5c6370 30%, #d7dae0);
   --cc-layer-company: #61afef;
   --cc-layer-team: #98c379;
   --cc-layer-personal: #e5c07b;

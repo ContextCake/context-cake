@@ -18,6 +18,8 @@
      layer-team                         terminal.ansiGreen       #33635c   | terminal.ansiGreen              #73daca
      layer-personal                     terminal.ansiYellow      #8f5e15   | terminal.ansiYellow             #e0af68
      conflict                           CSS value / at-rule      #965027   | orange token                    #ff9e64 */
+/* faint/caption/body: where the official tone misses WCAG AA on the console's
+   surfaces, it is mixed toward this family's ink (see contrast.test.ts). */
 
 :root[data-palette="tokyo-night"][data-theme="light"],
 .cc-theme-swatch[data-palette="tokyo-night"][data-theme="light"] {
@@ -28,8 +30,8 @@
   --cc-canvas-bg: #e6e7ed;
   --cc-ink: #343b59;
   --cc-body: #40434f;
-  --cc-caption: #707280;
-  --cc-faint: #888b94;
+  --cc-caption: color-mix(in srgb, #707280 54%, #343b59);
+  --cc-faint: color-mix(in srgb, #888b94 42%, #343b59);
   --cc-layer-company: #2959aa;
   --cc-layer-team: #33635c;
   --cc-layer-personal: #8f5e15;
@@ -46,8 +48,8 @@
   --cc-canvas-bg: #16161e;
   --cc-ink: #c0caf5;
   --cc-body: #a9b1d6;
-  --cc-caption: #787c99;
-  --cc-faint: #51597d;
+  --cc-caption: color-mix(in srgb, #787c99 58%, #c0caf5);
+  --cc-faint: color-mix(in srgb, #51597d 44%, #c0caf5);
   --cc-layer-company: #7aa2f7;
   --cc-layer-team: #73daca;
   --cc-layer-personal: #e0af68;

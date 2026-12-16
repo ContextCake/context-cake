@@ -21,6 +21,8 @@
    Derived overrides — Primer's own border tones instead of ink tints:
      line = borderColor-muted     #d1d9e0b3 | #3d444db3
      line-strong = borderColor-default  #d1d9e0 | #3d444d */
+/* faint/caption/body: where the official tone misses WCAG AA on the console's
+   surfaces, it is mixed toward this family's ink (see contrast.test.ts). */
 
 :root[data-palette="github"][data-theme="light"],
 .cc-theme-swatch[data-palette="github"][data-theme="light"] {
@@ -32,7 +34,7 @@
   --cc-ink: #1f2328;
   --cc-body: #1f2328;
   --cc-caption: #59636e;
-  --cc-faint: #818b98;
+  --cc-faint: color-mix(in srgb, #818b98 72%, #1f2328);
   --cc-layer-company: #0969da;
   --cc-layer-team: #1a7f37;
   --cc-layer-personal: #9a6700;
@@ -51,8 +53,8 @@
   --cc-canvas-bg: #010409;
   --cc-ink: #f0f6fc;
   --cc-body: #f0f6fc;
-  --cc-caption: #9198a1;
-  --cc-faint: #656c76;
+  --cc-caption: color-mix(in srgb, #9198a1 98%, #f0f6fc);
+  --cc-faint: color-mix(in srgb, #656c76 70%, #f0f6fc);
   --cc-layer-company: #4493f8;
   --cc-layer-team: #3fb950;
   --cc-layer-personal: #d29922;

@@ -14,8 +14,8 @@
   --cc-neutral-fill: rgba(21,25,23,0.055);
   --cc-ink: #151917;
   --cc-body: #313A35;
-  --cc-caption: #69716B;
-  --cc-faint: #8A918B;
+  --cc-caption: #646C66;
+  --cc-faint: #696F6B;
   --cc-scrollbar: rgba(61,76,68,0.20);
 
   /* Provenance trio — layer identity, must match site/playground exactly in
@@ -103,7 +103,7 @@
   --cc-ink: #F3EFE6;
   --cc-body: #D2CCC0;
   --cc-caption: #A9A296;
-  --cc-faint: #80796F;
+  --cc-faint: #A09A90;
   --cc-scrollbar: rgba(235,226,207,0.18);
 
   --cc-layer-company: #8bbad1;
@@ -1091,6 +1091,8 @@ select.cc-position-select:focus-visible { outline: 2px solid var(--cc-blue-strok
   box-shadow: inset 2px 0 var(--cc-teal-stroke-e);
 }
 .cc-tree-twisty { flex: 0 0 auto; color: var(--cc-faint); transition: transform 160ms var(--cc-ease-out); }
+/* The selected row sits on a tinted fill that the faint tone is not scored against. */
+.cc-tree-row[aria-selected="true"] :is(.cc-tree-twisty, .cc-tree-count) { color: inherit; }
 .cc-tree-row[aria-expanded="true"] > .cc-tree-twisty { transform: rotate(90deg); }
 .cc-tree-leaf { flex: 0 0 auto; width: 12px; height: 12px; }
 .cc-tree-dot { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 999px; }

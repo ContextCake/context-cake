@@ -286,9 +286,13 @@ export async function searchConceptsOperation({ query, limit = 10, source = null
     const stop = () => retrieval.close();
     session.signal?.addEventListener("abort", stop, { once: true });
     try {
-      const { hits } = await retrieval.search({ query, limit: cappedLimit, source: source ?? undefined, type: type ?? undefined });
+      const { hits, stats } = await retrieval.search({ query, limit: cappedLimit, source: source ?? undefined, type: type ?? undefined });
       session.signal?.throwIfAborted();
-      return { data: { hits }, coverage: coverageFrom(afterReads(session, rows)) };
+      const unread = new Map(stats.unreadable.map((item) => [item.source, item.ids.length]));
+      const checked = afterReads(session, rows).map((row) => (unread.has(row.name)
+        ? { ...row, status: "partial", reason: [row.reason, `${unread.get(row.name)} document(s) could not be read`].filter(Boolean).join("; ") }
+        : row));
+      return { data: { hits }, coverage: coverageFrom(checked) };
     } finally {
       session.signal?.removeEventListener("abort", stop);
       retrieval.close();

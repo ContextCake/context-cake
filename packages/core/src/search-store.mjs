@@ -92,7 +92,10 @@ import { effectiveType } from "./resolver.mjs";
 // unchanged CRLF note would keep its old frontmatter-less postings and a
 // wrong `type` column until someone edited it. Bump again for any change to
 // what a document parses into.
-const FORMAT_VERSION = 6;
+// v7: fenced `#` lines are not headings, repeated section keys are suffixed,
+// and empty or `----` frontmatter fences parse differently.
+// parser-format.test.mjs fails when parser output moves without a bump.
+export const FORMAT_VERSION = 7;
 // Documents per segment. Bigger segments mean fewer blobs to read per query
 // term and a better compression ratio for the per-term header cost; smaller
 // segments mean less bytes copied when the open segment's blob is appended

@@ -24,6 +24,7 @@ import { createConflictResolutionLog } from "./conflict-resolutions.mjs";
 import { blockedContextResolutionKeys } from "./discrepancies.mjs";
 import { searchCaptures } from "./search.mjs";
 import { createRetainedSearch } from "./retained-search.mjs";
+import { ENGINE_VERSION } from "./version.mjs";
 import { resolveSettings } from "./settings.mjs";
 import { readContextManifest, manifestRevision } from "./manifest.mjs";
 import { applyContextResolutions, createContextResolutionStore, contextManifestFingerprint } from "./context-resolutions.mjs";
@@ -104,10 +105,7 @@ const contextResolutionStore = runtime
   ? createContextResolutionStore(runtime.manifestPath, { profileId: selection.profileId }) : null;
 const legacyRuleStore = runtime
   ? createDiscrepancyRuleStore(runtime.manifestPath, { profileId: selection.profileId }) : null;
-const releaseVersion = /^\d+\.\d+\.\d+$/.test(process.env.CONTEXTCAKE_RELEASE_VERSION ?? "")
-  ? process.env.CONTEXTCAKE_RELEASE_VERSION
-  : "0.5.0";
-const serverInfo = { name: "contextcake", version: releaseVersion };
+const serverInfo = { name: "contextcake", version: ENGINE_VERSION };
 const serverInstructions = [
   "Consult ContextCake before answering project-specific questions.",
   `Selected ContextCake profile id: ${selection.profileId}; reason: ${selection.reason}.`,

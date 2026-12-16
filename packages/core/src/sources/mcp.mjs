@@ -2,6 +2,8 @@
 // translates its arbitrary (non-OKF) response into OKF concepts. Implements the
 // source contract. Dependency-free (child_process + line framing).
 
+import { ENGINE_VERSION } from "../version.mjs";
+import { createKeyAllocator } from "../headings.mjs";
 import { spawn } from "node:child_process";
 import readline from "node:readline";
 
@@ -118,7 +120,7 @@ export function createMcpSource({ name, level, command, args = [], respawnCooldo
     ready = send("initialize", {
       protocolVersion: "2025-06-18",
       capabilities: {},
-      clientInfo: { name: "contextcake", version: "0.5.0" },
+      clientInfo: { name: "contextcake", version: ENGINE_VERSION },
     })
       .then(() => notify("notifications/initialized"))
       .catch(() => {});
@@ -283,9 +285,10 @@ function translateToOkf(node) {
   const facts = node.facts ?? [];
   const newest = facts.reduce((m, f) => (f.lastTouched > m ? f.lastTouched : m), "") || null;
   const frontmatter = { type: node.kind ?? "concept", title: node.title ?? node.node, updated: newest };
+  const unique = createKeyAllocator();
   const sections = facts.map((f) => {
     const topic = String(f.topic ?? "untitled");
-    const key = topic.toLowerCase();
+    const key = unique(topic.toLowerCase());
     return {
       key,
       heading: `## ${topic} {#${key}}`,

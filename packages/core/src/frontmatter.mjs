@@ -1,5 +1,5 @@
 // Locating YAML frontmatter: an opening `---` line, then everything up to the
-// next line that starts with `---`.
+// next line that is `---` (trailing blanks allowed). `----` is not a fence.
 //
 // The one place that knows a fence may end in CRLF. Readers used to test
 // `startsWith("---\n")` on their own, so a file saved with Windows line
@@ -16,13 +16,21 @@
 export function splitFrontmatter(text) {
   const open = text.startsWith("---\r\n") ? 5 : text.startsWith("---\n") ? 4 : 0;
   if (!open) return null;
-  const close = text.indexOf("\n---", open);
+  // From the newline ending the opening line, so `---\n---` closes at once.
+  let close = text.indexOf("\n---", open - 1);
+  while (close !== -1 && !endsFenceLine(text, close + 4)) close = text.indexOf("\n---", close + 4);
   if (close === -1) return null;
-  const rawEnd = text[close - 1] === "\r" ? close - 1 : close;
+  const rawEnd = Math.max(open, text[close - 1] === "\r" ? close - 1 : close);
   return {
     newline: open === 5 ? "\r\n" : "\n",
     open,
     raw: text.slice(open, rawEnd),
     rest: text.slice(close + 4),
   };
+}
+
+function endsFenceLine(text, from) {
+  let i = from;
+  while (text[i] === " " || text[i] === "\t" || text[i] === "\r") i += 1;
+  return i === text.length || text[i] === "\n";
 }

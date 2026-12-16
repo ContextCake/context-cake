@@ -241,10 +241,14 @@ async function snapshotSource(source, entry, signal = null, previousSnap = null,
     } else {
       const concept = await source.loadConcept(item.id, { signal, ...(item.ext ? { ext: item.ext } : {}) });
       throwIfAborted();
-      concepts.set(item.id, concept);
-      tokens += tokenizeConcept(source, item.id, concept, tokensById, tokenCache, stats);
       stats.read += 1;
-      if (fileMeta && item.rel !== undefined) {
+      // Listed but not loadable: a warning on the row, never a null concept.
+      if (!concept) notes.unreadable.push({ rel: item.rel ?? item.id, code: "UNREADABLE" });
+      else {
+        concepts.set(item.id, concept);
+        tokens += tokenizeConcept(source, item.id, concept, tokensById, tokenCache, stats);
+      }
+      if (concept && fileMeta && item.rel !== undefined) {
         fileMeta.set(item.id, {
           rel: item.rel, ext: item.ext, size: item.size, mtimeMs: item.mtimeMs,
           // Present only where the adapter derives a date from something other
@@ -259,6 +263,7 @@ async function snapshotSource(source, entry, signal = null, previousSnap = null,
     }
   }
   entry.loaded = n;
+  ids = ids.filter((id) => concepts.has(id));
   if (previousSnap && fingerprinted) {
     for (const id of previousSnap.ids) if (!concepts.has(id)) stats.removed += 1;
   }
@@ -313,6 +318,43 @@ export function canReuseSnapshot(previousSnap, { stats, carriedFromSeed = 0, idC
     && stats.read === 0 && stats.removed === 0 && carriedFromSeed === 0
     && previousSnap.ids.length === idCount
     && sameNotes(previousSnap, notes);
+}
+
+/**
+ * What the next pass for an entry inherits from it, for both the coalesced
+ * follow-up and the armed retry: the served snapshot, what an aborted
+ * predecessor already read, and the retry budget spent so far (a success
+ * resets it).
+ */
+export function successorOptions(entry) {
+  return {
+    previousSnap: entry.snap,
+    previousSuccessAt: entry.lastSuccessAt,
+    previousHealth: entry.lastHealth,
+    passes: entry.passes + 1,
+    carrySeed: entry.carrySeed,
+    retries: entry.retries,
+  };
+}
+
+/**
+ * Resolve every id for the aggregate index. A concept that throws is reported,
+ * not skipped in silence: the graph would otherwise just hold one row fewer.
+ */
+export async function resolveEach(ids, sources, onResolved, pause = async () => {}) {
+  const failures = [];
+  for (const id of ids) {
+    await pause();
+    let resolved = null;
+    try {
+      resolved = await resolveConcept(id, sources);
+    } catch (error) {
+      failures.push({ id, error: error?.message ?? String(error) });
+      continue;
+    }
+    if (resolved) onResolved(id, resolved);
+  }
+  return failures;
 }
 
 // The fingerprint match the skip gate uses, shared by both carry tables.
@@ -404,7 +446,9 @@ function sourceWarnings(snap) {
       (item) => `Skipped ${item.rel} — ${mb(item.bytes)} is over the ${mb(MAX_DOC_BYTES)} per-file limit`,
     ),
     ...(snap.unreadable ?? []).map(
-      (item) => `Could not read ${item.rel} — permission denied. Documents inside it are missing from this source.`,
+      (item) => (item.code === "UNREADABLE"
+        ? `Could not read ${item.rel} — it is missing from this source.`
+        : `Could not read ${item.rel} — permission denied. Documents inside it are missing from this source.`),
     ),
   ];
 }
@@ -1511,13 +1555,7 @@ export function createEngineService({
     const i = open.keys.indexOf(key);
     if (i === -1) return;
     indexes.set(key, startIndex(open.sources[i], key, open.settings, {
-      validity: open.validities[i],
-      previousSnap: entry.snap,
-      previousSuccessAt: entry.lastSuccessAt,
-      previousHealth: entry.lastHealth,
-      passes: entry.passes + 1,
-      carrySeed: entry.carrySeed,
-      retries: entry.retries + 1,
+      ...successorOptions(entry), validity: open.validities[i], retries: entry.retries + 1,
     }));
   }
 
@@ -1534,11 +1572,7 @@ export function createEngineService({
     const i = open.keys.indexOf(key);
     if (i === -1) return; // the layer this index belonged to is gone
     indexes.set(key, startIndex(open.sources[i], key, open.settings, {
-      validity: open.validities[i],
-      previousSnap: entry.snap,
-      previousSuccessAt: entry.lastSuccessAt,
-      previousHealth: entry.lastHealth,
-      passes: entry.passes + 1,
+      ...successorOptions(entry), validity: open.validities[i],
     }));
   }
 
@@ -2246,11 +2280,7 @@ export function createEngineService({
     const nextTokens = new Map();
     let resolvedTokens = 0;
     let sinceYield = 0;
-    for (const id of allIds) {
-      if (++sinceYield % YIELD_EVERY === 0) await yieldNow();
-      let resolved = null;
-      try { resolved = await resolveConcept(id, healthy); } catch { continue; }
-      if (!resolved) continue;
+    const failures = await resolveEach(allIds, healthy, (id, resolved) => {
       const conflictCount = resolved.sections.reduce((n, sec) => n + (sec.conflicts?.length ? 1 : 0), 0);
       const tokens = conceptTokenCount(id, resolved, snapByLayer, nextTokens);
       resolvedTokens += tokens;
@@ -2267,6 +2297,10 @@ export function createEngineService({
         conflictCount,
         tokens,
       });
+    }, async () => { if (++sinceYield % YIELD_EVERY === 0) await yieldNow(); });
+    for (const failure of failures.slice(0, 5)) {
+      console.error(`[index] could not resolve ${failure.id}: ${failure.error}`);
+      pushEngineEvent(`[index] could not resolve ${failure.id}: ${failure.error}`);
     }
     conceptTokens = nextTokens;
     return { concepts, resolvedTokens, latestPerSource };

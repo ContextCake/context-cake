@@ -27,6 +27,24 @@ function sameFile(a, b) {
     && a.authoredDate === b.authoredDate;
 }
 
+function unreadableBySource(views) {
+  return views.filter((view) => view.unreadable?.length)
+    .map((view) => ({ source: view.name, ids: view.unreadable }));
+}
+
+// Once per document for the life of the index: every query retries the read.
+function createUnreadableWarner() {
+  const warned = new Set();
+  return (source, ids) => {
+    for (const id of ids) {
+      const key = `${source}\0${id}`;
+      if (warned.has(key)) continue;
+      warned.add(key);
+      process.stderr.write(`[search] ${source}: could not read ${id}; it is missing from results\n`);
+    }
+  };
+}
+
 // How many freshly-loaded documents to hand the store per upsertBatch call.
 // Bounds how much parsed content is ever resident in the JS heap at once
 // during a cold build — a 50,000-document vault holds at most this many
@@ -60,6 +78,7 @@ function createStoreRetainedSearch(sources, {
   let refreshing = null;
   let closed = false;
   let documentsRead = 0; // instrumentation: loadConcept calls since open (tests, benchmark)
+  const warnUnreadable = createUnreadableWarner();
 
   // All layer names this instance will ever sync — computed once, since
   // `sources` is fixed for the process's lifetime. Passed to upsertBatch so
@@ -106,6 +125,8 @@ function createStoreRetainedSearch(sources, {
         };
       }
 
+      const unreadable = [];
+      let listed = ids;
       const pendingIds = store.pending({
         name: source.name, identity, ids, fileMeta,
       });
@@ -128,16 +149,26 @@ function createStoreRetainedSearch(sources, {
             const item = fileMeta?.get(id);
             const concept = await source.loadConcept(id, { signal, ...(item?.ext ? { ext: item.ext } : {}) });
             signal.throwIfAborted();
+            documentsRead += 1;
+            // Listed but not loadable (no permission, or gone since the walk):
+            // left out, so the sweep drops any stale row for it.
+            if (!concept) { unreadable.push(id); continue; }
             batch.push({
               id, ord: ordById.get(id), concept, fileMeta: item,
             });
-            documentsRead += 1;
           }
           store.upsertBatch(source.name, batch, layerNames);
           await yieldNow();
         }
         signal.throwIfAborted();
-        store.finishLayer(layerState, { ids, gen, level: source.level });
+        if (unreadable.length) {
+          warnUnreadable(source.name, unreadable);
+          const missing = new Set(unreadable);
+          listed = ids.filter((id) => !missing.has(id));
+          // Forgotten, so the next query sees a changed listing and tries again.
+          for (const id of unreadable) fileMeta?.delete(id);
+        }
+        store.finishLayer(layerState, { ids: listed, gen, level: source.level });
       } else {
         // Nothing pending, but `unchanged`/isCurrent didn't both hold (e.g. a
         // fresh process's first query against an already-current store) —
@@ -154,7 +185,7 @@ function createStoreRetainedSearch(sources, {
       else fileMetaByName.delete(source.name);
 
       return {
-        name: source.name, level: source.level, identity, gen, ids, concepts: new Map(), fileMeta,
+        name: source.name, level: source.level, identity, gen, ids: listed, concepts: new Map(), fileMeta, unreadable,
       };
     } finally {
       release?.();
@@ -206,6 +237,7 @@ function createStoreRetainedSearch(sources, {
         phase: thisQueryRead > 0 ? "cold" : "warm",
         storeSyncMs: storeStats?.syncMs ?? null,
         candidateCount: storeStats?.candidateCount ?? null,
+        unreadable: unreadableBySource(views),
       };
       // The real adapters, not synthetic view wrappers: contested-hit
       // resolves (mcp-server.mjs's annotateContested, ≤5 hits) read live
@@ -234,6 +266,7 @@ function createLegacyRetainedSearch(sources, { idleEvictMs = 60_000, sourceBudge
   let closed = false;
   let activeSearches = 0;
   let documentsRead = 0; // loadConcept calls since open — this backend's counterpart to the store path's counter
+  const warnUnreadable = createUnreadableWarner();
 
   async function readSource(source, previous) {
     const signal = AbortSignal.timeout(sourceBudgetMs);
@@ -266,8 +299,10 @@ function createLegacyRetainedSearch(sources, { idleEvictMs = 60_000, sourceBudge
       signal.throwIfAborted();
       if (unchanged) return previous;
       const ids = items.map((item) => item.id);
+      const unreadable = ids.filter((id) => !concepts.get(id));
+      if (unreadable.length) warnUnreadable(source.name, unreadable);
       return {
-        name: source.name, level: source.level, gen: ++generation, ids, concepts, fileMeta,
+        name: source.name, level: source.level, gen: ++generation, ids, concepts, fileMeta, unreadable,
         async listConceptIds() { return ids; },
         async loadConcept(id) { return concepts.get(id) ?? null; },
       };
@@ -313,6 +348,7 @@ function createLegacyRetainedSearch(sources, { idleEvictMs = 60_000, sourceBudge
           phase: thisQueryRead > 0 ? "cold" : "warm",
           storeSyncMs: indexStats?.syncMs ?? null,
           candidateCount: indexStats?.candidateCount ?? null,
+          unreadable: unreadableBySource(views),
         };
         return { hits, sources: views, stats };
       } finally {

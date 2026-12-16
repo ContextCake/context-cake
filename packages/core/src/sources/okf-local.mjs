@@ -10,6 +10,7 @@ import path from "node:path";
 import { resolveSettings, walkLimitsFrom } from "../settings.mjs";
 import { runGit } from "./git-core.mjs";
 import { splitFrontmatter } from "../frontmatter.mjs";
+import { createFenceTracker, createKeyAllocator } from "../headings.mjs";
 
 // A read-path memo of the layer's git history must not outlive the history —
 // mcp-server is a session-lifetime process, so a boot-time snapshot would serve
@@ -269,12 +270,14 @@ function parseSections(body) {
   const lines = body.split(/\r?\n/);
   const sections = [];
   let current = { key: "", heading: null, level: 0, lines: [], updated: null, override: null };
+  const inCode = createFenceTracker();
+  const unique = createKeyAllocator();
   for (const line of lines) {
-    const match = matchHeadingLine(line);
+    const match = inCode(line) ? null : matchHeadingLine(line);
     if (match) {
       pushSection(sections, current);
       const attrs = parseHeadingAttrs(match.text);
-      const key = attrs.key ?? normalizeHeading(match.text);
+      const key = unique(attrs.key ?? normalizeHeading(match.text));
       current = { key, heading: line, level: match.level, lines: [], updated: attrs.updated, override: attrs.override };
     } else {
       current.lines.push(line);

@@ -53,6 +53,8 @@ const SUITES = [
   { group: "unit", name: "layer-files", ...node("layer-files.test.mjs") },
   { group: "unit", name: "heading-scan", ...node("heading-scan.test.mjs") },
   { group: "unit", name: "frontmatter", ...node("frontmatter.test.mjs") },
+  { group: "unit", name: "engine-correctness", ...node("engine-correctness.test.mjs") },
+  { group: "unit", name: "parser-format", ...node("parser-format.test.mjs") },
   { group: "unit", name: "platform-paths", ...node("platform-paths.test.mjs") },
   { group: "unit", name: "spawn-command", ...node("spawn-command.test.mjs") },
   { group: "unit", name: "credential-scan", ...node("credential-scan.test.mjs") },

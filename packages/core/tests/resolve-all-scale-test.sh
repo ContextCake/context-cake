@@ -7,10 +7,10 @@
 # each ran its own full-corpus resolve plus a whole-payload JSON.stringify
 # (measured 587MB peak for a 46MB corpus before the fix, 308MB after).
 #
-# Two hosts on one corpus: host A measures a COLD solo resolve-all (the price
-# of one materialization), host B measures the COLD concurrent pair. Sharing is
-# proven by the pair completing in about one materialization's time instead of
-# two interleaved ones. Network-free. Run from the repo root.
+# Two hosts on one corpus: host A answers a COLD solo resolve-all, host B the
+# COLD concurrent pair. Sharing is proven by counting section merges on host B
+# (one per note per corpus build) with V8 precise coverage, not by comparing wall times, which vary too much on
+# shared runners. Network-free. Run from the repo root.
 set -uo pipefail
 
 PORT="${PORT:-8891}"
@@ -64,11 +64,31 @@ EOF
 
 cat > "$TMP/host.mjs" <<'EOF'
 import http from "node:http";
+import { Session } from "node:inspector/promises";
 import { pathToFileURL } from "node:url";
+// Coverage must start before the service is imported to count its calls.
+// mergeConcepts is synchronous: V8 also counts each resume of an async function.
+let session = null;
+if (process.env.COUNT_MERGES === "1") {
+  session = new Session();
+  session.connect();
+  await session.post("Profiler.enable");
+  await session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
+}
 const { createEngineService } = await import(pathToFileURL(process.env.SERVICE_MJS).href);
 const [port, manifestPath] = process.argv.slice(2);
 const svc = createEngineService({ manifestPath });
 http.createServer(async (req, res) => {
+  if (session && req.url === "/__merges") {
+    const { result } = await session.post("Profiler.takePreciseCoverage");
+    const merges = result
+      .filter((script) => script.url.endsWith("/packages/core/src/resolver.mjs"))
+      .flatMap((script) => script.functions)
+      .filter((fn) => fn.functionName === "mergeConcepts")
+      .reduce((sum, fn) => sum + fn.ranges[0].count, 0);
+    res.end(String(merges));
+    return;
+  }
   if (await svc.handleRequest(req, res)) return;
   res.writeHead(404, { "content-type": "application/json" });
   res.end(JSON.stringify({ error: "host-fallthrough" }));
@@ -77,7 +97,7 @@ EOF
 
 export SERVICE_MJS="$ROOT/packages/core/src/service.mjs"
 node "$TMP/host.mjs" "$PORT" "$TMP/layers.json" & PID1=$!
-node "$TMP/host.mjs" "$PORT2" "$TMP/layers.json" & PID2=$!
+COUNT_MERGES=1 node "$TMP/host.mjs" "$PORT2" "$TMP/layers.json" & PID2=$!
 
 # Both hosts must settle before anything is measured: every timing below is
 # about resolving, never about indexing.
@@ -119,6 +139,8 @@ else
 fi
 
 # ---- 2. COLD concurrent pair on host B: the console's real bootstrap -------
+# Reading the counters resets them, which drops indexing's own merges.
+curl -s --max-time 30 "$BASE2/__merges" >/dev/null
 PAIR_OUT="$(node - "$BASE2" <<'EOF'
 const [base] = process.argv.slice(2);
 let peakHeap = 0;
@@ -154,16 +176,13 @@ read -r PAIR_WALL PAIR_HEAP_MB PAIR_COUNT <<< "$PAIR_OUT"
 
 if [ "$PAIR_COUNT" = "$NOTES" ]; then pass "concurrent pair answered the full corpus"; else fail "concurrent pair returned $PAIR_COUNT of $NOTES"; fi
 
-# Sharing: one materialization, not two interleaved ones. Unshared concurrent
-# builds each take ~2x the solo wall (they interleave on one event loop), so
-# the pair's slower member finishing near the solo price is the proof. The
-# +400ms floor keeps small absolute times from turning scheduler noise into a
-# failure on slow CI.
-LIMIT=$((SOLO_WALL * 16 / 10 + 400))
-if [ "$PAIR_WALL" -lt "$LIMIT" ]; then
-  pass "the pair shares one materialization (pair ${PAIR_WALL}ms vs solo ${SOLO_WALL}ms, limit ${LIMIT}ms)"
+# Sharing: one corpus build for both routes. Zero means the function was renamed
+# and this check no longer measures anything.
+MERGES="$(curl -s --max-time 30 "$BASE2/__merges")"
+if [ "$MERGES" = "$NOTES" ]; then
+  pass "the pair shares one materialization ($MERGES merges for $NOTES notes, ${PAIR_WALL}ms)"
 else
-  fail "concurrent pair took ${PAIR_WALL}ms against a ${SOLO_WALL}ms solo build (limit ${LIMIT}ms) — resolve-all and discrepancies are materializing separately again"
+  fail "the concurrent pair ran '${MERGES}' merges for $NOTES notes, expected $NOTES — resolve-all and discrepancies are materializing separately"
 fi
 
 if [ "$PAIR_HEAP_MB" -lt "$MAX_PAIR_HEAP_MB" ]; then

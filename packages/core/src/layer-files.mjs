@@ -26,6 +26,7 @@ import path from "node:path";
 import { assertInsideRoot, httpError, json, parseJson, realpathLenient, MIME } from "./http-util.mjs";
 import { defaultWalkLimits, findAttrGroup, matchHeadingLine, MAX_DOC_BYTES, normalizeHeading } from "./sources/okf-local.mjs";
 import { FILES_EXTENSIONS } from "./sources/files.mjs";
+import { createFenceTracker, createKeyAllocator } from "./headings.mjs";
 import { splitFrontmatter } from "./frontmatter.mjs";
 
 // Files the editor treats as editable text. SVG is text AND image: editable as
@@ -300,9 +301,11 @@ export async function prepareSectionWrites(rawBody, roots) {
   for (const layer of layers) {
     let target = null;
     let stat = null;
+    let filesLayer = false;
     try {
       const root = roots.get(layer);
       if (!root) { skipped.push({ layer, reason: "source is not locally writable" }); continue; }
+      filesLayer = root.kind === "files";
       const extensions = root?.kind === "files" ? FILES_EXTENSIONS : [".md"];
       for (const ext of extensions) {
         const candidate = resolveLayerFile(`${layer}/${conceptId}${ext}`, roots);
@@ -322,10 +325,10 @@ export async function prepareSectionWrites(rawBody, roots) {
       throw httpError(413, `File is too large to save from the editor: ${layer}/${conceptId}${target.ext}`);
     }
     const originalText = await fsp.readFile(target.abs, "utf8");
-    const currentContent = readSectionBody(originalText, sectionKey, { plainText: target.ext === ".txt" });
+    const currentContent = readSectionBody(originalText, sectionKey, { plainText: target.ext === ".txt", filesLayer });
     const { text, replaced } = target.ext === ".txt"
       ? replacePlainTextBody(originalText, sectionKey, content)
-      : replaceSection(originalText, sectionKey, content, { refreshUpdatedTo: today });
+      : replaceSection(originalText, sectionKey, content, { refreshUpdatedTo: today, filesLayer });
     if (!replaced) { skipped.push({ layer, reason: `section "${sectionKey}" not found` }); continue; }
     writes.push({ layer, abs: target.abs, text, currentContent, mtime: stat.mtime.toISOString(), mode: stat.mode });
   }
@@ -374,7 +377,7 @@ export async function readLayerSection(roots, { layer, conceptId, sectionKey }) 
     const text = await fsp.readFile(candidate.abs, "utf8");
     return {
       layer, abs: candidate.abs, ext: candidate.ext, text, mtime: stat.mtime.toISOString(),
-      content: readSectionBody(text, sectionKey, { plainText: candidate.ext === ".txt" }),
+      content: readSectionBody(text, sectionKey, { plainText: candidate.ext === ".txt", filesLayer: root.kind === "files" }),
     };
   }
   return null;
@@ -596,31 +599,12 @@ function stableScalar(value) { return JSON.stringify(value); }
 // heading without the attr is left byte-identical: the content-date fallback
 // covers undated sections, and inventing an attr would claim an authored date
 // nobody wrote.
-export function replaceSection(text, key, newBody, { refreshUpdatedTo = null } = {}) {
+export function replaceSection(text, key, newBody, { refreshUpdatedTo = null, filesLayer = false } = {}) {
   const nl = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = text.split(/\r?\n/);
-  const isFence = (l) => /^\s{0,3}(```|~~~)/.test(l);
-  const isHeading = (l) => /^#{1,6}\s+/.test(l);
-
-  // Heading detection must ignore `#` lines inside fenced code blocks
-  // (e.g. a `# comment` in a bash snippet), or the section boundary is wrong
-  // and the write corrupts the file.
-  let start = -1;
-  let inFence = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    if (isFence(lines[i])) { inFence = !inFence; continue; }
-    if (inFence) continue;
-    const m = matchHeadingLine(lines[i]);
-    if (m && headingKey(m.text) === key) { start = i; break; }
-  }
-  if (start === -1) return { text, replaced: false };
-
-  let end = lines.length;
-  inFence = false;
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (isFence(lines[i])) { inFence = !inFence; continue; }
-    if (!inFence && isHeading(lines[i])) { end = i; break; }
-  }
+  const span = findSection(lines, key, { filesLayer: filesLayer && !splitFrontmatter(text) });
+  if (!span) return { text, replaced: false };
+  const { start, end } = span;
   const heading = refreshUpdatedTo ? refreshHeadingUpdated(lines[start], refreshUpdatedTo) : lines[start];
   const rebuilt = [
     ...lines.slice(0, start),
@@ -634,26 +618,43 @@ export function replaceSection(text, key, newBody, { refreshUpdatedTo = null } =
 }
 
 /** Return the trimmed body for a section, or null when the section is absent. */
-export function readSectionBody(text, key, { plainText = false } = {}) {
+export function readSectionBody(text, key, { plainText = false, filesLayer = false } = {}) {
   if (plainText) return key === "body" ? String(text).trim() : null;
   const lines = String(text).split(/\r?\n/);
-  const isFence = (line) => /^\s{0,3}(```|~~~)/.test(line);
+  const span = findSection(lines, key, { filesLayer: filesLayer && !splitFrontmatter(String(text)) });
+  return span ? lines.slice(span.start + 1, span.end).join("\n").trim() : null;
+}
+
+// The heading line holding `key` and the line its section ends before. Keys are
+// counted the way the parsers count them: outside code fences, repeats suffixed.
+// A files layer's plain markdown makes sections of `##` headings only, after a
+// preamble that takes "overview" when it has content (parsePlainMarkdown).
+function findSection(lines, key, { filesLayer }) {
+  const inCode = createFenceTracker();
+  const unique = createKeyAllocator();
   let start = -1;
-  let inFence = false;
+  let titleSeen = false;
+  let sections = 0;
+  let preamble = false;
   for (let i = 0; i < lines.length; i += 1) {
-    if (isFence(lines[i])) { inFence = !inFence; continue; }
-    if (inFence) continue;
-    const match = matchHeadingLine(lines[i]);
-    if (match && headingKey(match.text) === key) { start = i + 1; break; }
+    const fenced = inCode(lines[i]);
+    const match = fenced ? null : matchHeadingLine(lines[i]);
+    if (start !== -1) {
+      if (!fenced && /^#{1,6}\s+/.test(lines[i])) return { start, end: i };
+      continue;
+    }
+    if (filesLayer) {
+      if (match?.level === 1 && !titleSeen) { titleSeen = true; continue; }
+      if (match?.level !== 2) {
+        if (sections === 0 && lines[i].trim() !== "") preamble = true;
+        continue;
+      }
+      if (sections === 0 && preamble) unique("overview");
+    } else if (!match) continue;
+    sections += 1;
+    if (unique(headingKey(match.text)) === key) start = i;
   }
-  if (start === -1) return null;
-  let end = lines.length;
-  inFence = false;
-  for (let i = start; i < lines.length; i += 1) {
-    if (isFence(lines[i])) { inFence = !inFence; continue; }
-    if (!inFence && /^#{1,6}\s+/.test(lines[i])) { end = i; break; }
-  }
-  return lines.slice(start, end).join("\n").trim();
+  return start === -1 ? null : { start, end: lines.length };
 }
 
 function replacePlainTextBody(text, key, newBody) {

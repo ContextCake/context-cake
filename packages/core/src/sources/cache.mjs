@@ -28,6 +28,9 @@ export function withCache(source, { ttlMs = 300000, cacheDir = null, namespace =
   // MCP list_nodes call) on exactly the remote-adapter workload it targets.
   // One entry, so there is no cap to enforce here.
   let listEntry = null;
+  // Bumped by sync(). A load that started before it holds pre-sync data, which
+  // goes back to its caller but never into the cache.
+  let epoch = 0;
   // Per-source subdir; encodeURIComponent keeps ids (which may contain "/")
   // as single safe filenames — nothing can traverse out of cacheDir.
   // Profile-aware callers add an opaque source fingerprint before the display
@@ -96,7 +99,9 @@ export function withCache(source, { ttlMs = 300000, cacheDir = null, namespace =
       touch(scopedKey, disk);
       return disk.value;
     }
+    const startedIn = epoch;
     const value = await load();
+    if (epoch !== startedIn) return value;
     touch(scopedKey, { value, storedAt: Date.now() });
     writeDisk(key, value);
     return value;
@@ -108,7 +113,9 @@ export function withCache(source, { ttlMs = 300000, cacheDir = null, namespace =
     if (listEntry && Date.now() - listEntry.storedAt < ttlMs) return listEntry.value;
     const disk = readDisk(key);
     if (disk) { listEntry = disk; return disk.value; }
+    const startedIn = epoch;
     const value = await load();
+    if (epoch !== startedIn) return value;
     listEntry = { value, storedAt: Date.now() };
     writeDisk(key, value);
     return value;
@@ -171,6 +178,7 @@ export function withCache(source, { ttlMs = 300000, cacheDir = null, namespace =
     // Remote adapters keep their own index memo, so the refresh has to reach
     // them too or a user-triggered Sync only clears the outer half.
     sync() {
+      epoch += 1;
       memory.clear();
       listEntry = null;
       if (dir) fs.rmSync(dir, { recursive: true, force: true });

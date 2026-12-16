@@ -9,6 +9,7 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { splitFrontmatter } from "../frontmatter.mjs";
+import { createFenceTracker, createKeyAllocator } from "../headings.mjs";
 import {
   parseConcept, parseHeadingAttrs, normalizeConceptId, normalizeHeading,
   matchHeadingLine, stripAttrGroups, walkDocs, walkDocEntries, withDocumentDate, localDate, MAX_DOC_BYTES, realPathInRoot,
@@ -131,17 +132,20 @@ function parsePlainMarkdown(content, stem, mtime) {
   let title = null;
   const sections = [];
   let current = { key: "overview", heading: null, level: 0, lines: [], updated: mtime, override: null };
+  const inCode = createFenceTracker();
+  const unique = createKeyAllocator();
   for (const line of content.split(/\r?\n/)) {
-    const heading = matchHeadingLine(line);
+    const heading = inCode(line) ? null : matchHeadingLine(line);
     if (heading?.level === 1 && title === null) {
       title = stripAttrGroups(heading.text).trim();
       continue;
     }
     if (heading?.level === 2) {
-      pushPlainSection(sections, current);
+      // A preamble that survives owns "overview", so a later `## Overview` cannot.
+      if (pushPlainSection(sections, current) && current.heading === null) unique(current.key);
       const attrs = parseHeadingAttrs(heading.text);
       current = {
-        key: attrs.key ?? normalizeHeading(heading.text),
+        key: unique(attrs.key ?? normalizeHeading(heading.text)),
         heading: line,
         level: 2,
         lines: [],
@@ -168,9 +172,10 @@ function parsePlainText(content, stem, mtime) {
 // array (sections.mjs).
 function pushPlainSection(sections, section) {
   const hasContent = section.lines.some((line) => line.trim() !== "");
-  if (section.heading === null && !hasContent) return;
+  if (section.heading === null && !hasContent) return false;
   const { lines, ...rest } = section;
   sections.push({ ...rest, text: lines.join("\n") });
+  return true;
 }
 
 function toPosix(value) {

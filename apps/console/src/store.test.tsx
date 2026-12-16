@@ -1080,6 +1080,31 @@ describe('discrepancies: compact rows, detail on selection, batch decisions', ()
     expect(cprobe().dataset.summary).toBe('0')
   })
 
+  it('drops a record read that a refetch overtook and reads the row again', async () => {
+    mocks.flags.withDiscrepancies = true
+    mocks.graph.mockResolvedValue(graphWith([graphRow('a')]))
+    mocks.discrepancies.mockResolvedValue(compactPayload(['a']))
+    let releaseStale: (v: unknown) => void = () => {}
+    mocks.discrepancyDetail.mockImplementationOnce(() => new Promise((res) => { releaseStale = res }))
+    mocks.discrepancyDetail.mockImplementation(async () => fullRecord('a'))
+    mocks.resolve.mockImplementation(async (id: string) => conceptPayload(id))
+    mocks.status.mockResolvedValue(statusPayload({ generation: 1, indexing: false, conceptCount: 1 }))
+    await act(async () => root.render(<StoreProvider><ConflictProbe /></StoreProvider>))
+
+    const moved = compactPayload(['a'])
+    moved.discrepancies[0] = { ...moved.discrepancies[0], revision: 'a:2' }
+    mocks.discrepancies.mockResolvedValue(moved)
+    mocks.status.mockResolvedValue(statusPayload({ generation: 2, indexing: false, conceptCount: 1 }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+    expect(mocks.discrepancyDetail).toHaveBeenCalledTimes(2)
+    expect(cprobe().dataset.selValue).toBe('mine, in full')
+
+    const stale = fullRecord('a')
+    stale.contributions = stale.contributions.map((c) => ({ ...c, value: 'stale' }))
+    await act(async () => { releaseStale(stale) })
+    expect(cprobe().dataset.selValue).toBe('mine, in full')
+  })
+
   it('retries a failed detail load per row - a second row failing does not cancel the first row retry', async () => {
     mocks.flags.withDiscrepancies = true
     mocks.graph.mockResolvedValue(graphWith([graphRow('a'), graphRow('b')]))
@@ -1100,5 +1125,41 @@ describe('discrepancies: compact rows, detail on selection, batch decisions', ()
     // fires only if a is still selected — it is not, so a stays compact until re-selected.
     expect(cprobe().dataset.selected).toBe('section_content::b::body')
     expect(cprobe().dataset.selDetail).toBe('undefined')
+  })
+})
+
+describe('a refetch or restart overtakes in-flight reads', () => {
+  const graph = () => ({
+    ...graphPayload([]),
+    concepts: [{ id: 'a', type: 'note', title: 'a', contributors: ['personal'], winner: 'personal', conflictCount: 0, tokens: 0 }],
+  })
+  const discrepancies = { discrepancies: [], coverageComplete: true, indexing: false, indexingSources: [], errors: [], generation: 1 }
+  const clickReload = () => act(async () => container.querySelector<HTMLButtonElement>('button')!.click())
+
+  it('never lets an older concept read overwrite the fresh one', async () => {
+    mocks.flags.withDiscrepancies = true
+    mocks.graph.mockResolvedValue(graph())
+    mocks.discrepancies.mockResolvedValue(discrepancies)
+    const fresh = conceptPayload('a')
+    fresh.sections.push({ ...fresh.sections[0], key: 'added', heading: '## Added {#added}' })
+    let releaseStale: (v: unknown) => void = () => {}
+    mocks.resolve.mockImplementationOnce(() => new Promise((res) => { releaseStale = res }))
+    mocks.resolve.mockResolvedValue(fresh)
+
+    await act(async () => root.render(<StoreProvider><Probe /></StoreProvider>))
+    await clickReload()
+    expect(mocks.resolve).toHaveBeenCalledTimes(2)
+    expect(probe().dataset.selSections).toBe('2')
+
+    await act(async () => { releaseStale(conceptPayload('a')) })
+    expect(probe().dataset.selSections).toBe('2')
+  })
+
+  it('aborts the old loop\'s reads when the poll loop restarts', async () => {
+    mocks.graph.mockReturnValue(new Promise(() => {}))
+    await act(async () => root.render(<StoreProvider><Probe /></StoreProvider>))
+    await clickReload()
+    const signals = mocks.graph.mock.calls.map(([signal]) => signal as AbortSignal)
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false])
   })
 })

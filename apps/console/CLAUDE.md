@@ -19,7 +19,8 @@ npm run dev         # Vite dev server, http://localhost:5173 (demo mode)
 npm run typecheck   # tsc --noEmit (strict)
 npm test            # vitest (api adapters, update check)
 npm run build       # tsc -b + vite build → dist/
-npm run build:live  # build with --base=/console/ for the playground mount
+npm run build:live  # build with --base=/console/ for the playground + Mac app; no demo data
+npm run build:live:demo  # same base, demo data kept: desktop smoke:ui loads ?mode=demo
 npm run preview     # serve the production build
 
 # Live mode against the playground server (from the repo root):
@@ -200,7 +201,8 @@ via their pre-hooks.
   remaps literal hex colors to their variables via `HEX_VARS`.
 - **Data** — `src/api.ts` is the single seam: demo mode imports a bundle
   generated at build time by shelling out to the real `packages/core/src/resolver.mjs`
-  (`scripts/build-demo-data.mjs`), live mode fetches the same-origin playground
+  (`scripts/build-demo-data.mjs`; `vite build --mode live` swaps it for
+  `src/no-demo.json` and always selects live), live mode fetches the same-origin playground
   API (`/api/status`, `/api/graph`, `/api/discrepancies`, per-concept
   `/api/resolve`). **Bootstrap is graph-first**: concept rows come from the
   graph summary (`adaptGraphConcept`, compact, `detailLoaded: false`), open

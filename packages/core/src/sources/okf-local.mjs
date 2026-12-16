@@ -67,7 +67,7 @@ export function createOkfLocalSource({ name, level, root, limits = null }) {
   async function readHistory() {
     const dates = new Map();
     // --git-path resolves even when the git dir is not ".git" (worktrees, GIT_DIR).
-    const where = await runGit(root, ["rev-parse", "--git-path", "shallow"], { allowFailure: true });
+    const where = await runGit(root, ["rev-parse", "--git-path", "shallow"], { allowFailure: true, localOnly: true });
     if (!where.ok) {
       // A plain folder is a legitimate okf-local root, so "not a repository" is
       // not worth a word. Anything else — no git on PATH, a safe.directory
@@ -90,7 +90,7 @@ export function createOkfLocalSource({ name, level, root, limits = null }) {
     const log = await runGit(
       root,
       ["-c", "core.quotePath=false", "log", "--format=%x00%as%x00%H", "--name-only", "--relative", "--", "."],
-      { allowFailure: true },
+      { allowFailure: true, localOnly: true },
     );
     // Inside a repo, a failed history read means the dates are unknown — NOT
     // that the mtime is now trustworthy. Returning an empty tracked set here
@@ -115,7 +115,7 @@ export function createOkfLocalSource({ name, level, root, limits = null }) {
     // ls-files prints cwd-relative paths, matching the log's --relative keys.
     // Needed to tell "untracked, so the mtime is the true edit time" apart from
     // "tracked but the history could not date it", where the mtime is a lie.
-    const listed = await runGit(root, ["-c", "core.quotePath=false", "ls-files"], { allowFailure: true });
+    const listed = await runGit(root, ["-c", "core.quotePath=false", "ls-files"], { allowFailure: true, localOnly: true });
     if (!listed.ok) {
       warnOnce(`cannot list tracked files (${listed.stderr}) — undatable sections will be undated`);
     }
@@ -150,15 +150,19 @@ export function createOkfLocalSource({ name, level, root, limits = null }) {
     async loadConcept(id) {
       const safeId = normalizeConceptId(id);
       const filePath = path.join(root, `${safeId}.md`);
+      // Read through the checked real path, so the link cannot be swapped
+      // between the containment check and the read.
+      const realFile = await realPathInRoot(root, filePath);
+      if (realFile === null) return null;
       // Stat before read, not alongside it: the point of the cap is to never
       // allocate the file, so its size has to be known first. The walk applies
       // the same ceiling, so this only fires for a live single-concept read.
-      const bytes = await fileSize(filePath);
+      const bytes = await fileSize(realFile);
       if (bytes === null) return null; // missing or unreadable — a miss, not a crash
       if (bytes > MAX_DOC_BYTES) return null;
       let content;
       try {
-        content = await fsp.readFile(filePath, "utf8");
+        content = await fsp.readFile(realFile, "utf8");
       } catch {
         return null;
       }
@@ -588,6 +592,25 @@ async function fileStat(filePath) {
   } catch {
     return null;
   }
+}
+
+/**
+ * The real path of filePath when it stays inside root, else null. The walk
+ * skips symlinks; loadConcept takes an id from its caller, so it checks too.
+ * A link that stays inside the root still resolves.
+ */
+export async function realPathInRoot(root, filePath) {
+  let realRoot;
+  let real;
+  try {
+    [realRoot, real] = await Promise.all([fsp.realpath(root), fsp.realpath(filePath)]);
+  } catch {
+    return null; // missing or unreadable: the caller's miss
+  }
+  // relative(), not a prefix test: a root of "/" or "D:\\" already ends in a
+  // separator, and root + sep would refuse every file under it.
+  const rel = path.relative(realRoot, real);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) ? real : null;
 }
 
 async function fileSize(filePath) {

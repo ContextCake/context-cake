@@ -127,22 +127,20 @@ EOF
 
 node "$TMP/host.mjs" "$PORT2" "$TMP/manifest-pri.json" >/dev/null 2>&1 &
 PID2=$!
-for _ in $(seq 1 50); do curl -sf "$BASE2/api/settings" >/dev/null 2>&1 && break; sleep 0.05; done
+# Up to 10 s: on a loaded runner the server can take longer than 2.5 s to
+# listen, and a hint sent to a closed port is silently lost.
+for _ in $(seq 1 200); do curl -sf "$BASE2/api/settings" >/dev/null 2>&1 && break; sleep 0.05; done
 
 echo "2. strictly serial (cap=1): the active-source hint reorders the queue"
 # Fire the request that starts indexing (source "a" claims the only slot
 # synchronously), then immediately mark "d" — the last in manifest order, and
 # so normally the last to run — as the one on screen.
 curl -s "$BASE2/api/status" >/dev/null
-curl -s -X POST -H 'content-type: application/json' -d '{"name":"d"}' "$BASE2/api/active-source" >/dev/null
+HINT="$(C -X POST -H 'content-type: application/json' -d '{"name":"d"}' "$BASE2/api/active-source")"
+[ "$HINT" = "200" ] || fail "the active-source hint was not accepted (got $HINT)"
 
-READY_AT=""
 for _ in $(seq 1 800); do
   ST="$(curl -s "$BASE2/api/status")"
-  NEWLY="$(JQ 'd.sources.filter((s) => s.status === "ok").map((s) => s.name).join(",")' <<<"$ST")"
-  if [ -n "$NEWLY" ] && [ "$NEWLY" != "$READY_AT" ]; then
-    READY_AT="$READY_AT|$NEWLY@$(date +%s%N)"
-  fi
   DONE="$(JQ 'String(d.sources.every((s) => s.status === "ok"))' <<<"$ST")"
   [ "$DONE" = "true" ] && break
   sleep 0.005
@@ -150,16 +148,10 @@ done
 ORDER="$(JQ 'd.sources.every((s) => s.status === "ok") ? "settled" : "unsettled"' <<<"$ST")"
 [ "$ORDER" = "settled" ] || fail "priority run never settled"
 
-# Reconstruct finish order from the transcript of "who's ok so far" snapshots.
-FINISH_ORDER="$(node -e '
-  const transcript = process.argv[1].split("|").filter(Boolean);
-  const seen = [];
-  for (const entry of transcript) {
-    const names = entry.split("@")[0].split(",").filter(Boolean);
-    for (const n of names) if (!seen.includes(n)) seen.push(n);
-  }
-  process.stdout.write(seen.join(","));
-' "$READY_AT")"
+# Finish order from the engine's own record. Inferring it from polled
+# snapshots mis-ordered passes that finished inside one poll: they were listed
+# in manifest order, so a correct a,d,b,c could read back as a,b,d,c.
+FINISH_ORDER="$(curl -s "$BASE2/api/indexing/activity" | JQ 'd.sources.slice().sort((x, y) => x.finishedAt - y.finishedAt).map((s) => s.name).join(",")')"
 echo "  (finish order: $FINISH_ORDER)"
 A_IDX="$(node -e 'process.stdout.write(String(process.argv[1].split(",").indexOf("a")))' "$FINISH_ORDER")"
 D_IDX="$(node -e 'process.stdout.write(String(process.argv[1].split(",").indexOf("d")))' "$FINISH_ORDER")"

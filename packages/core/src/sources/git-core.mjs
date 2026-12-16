@@ -15,11 +15,37 @@ const execFileAsync = promisify(execFile);
 
 const GIT_TIMEOUT_MS = 90000; // bound a hung git op; a live owner never expires
 
+// A layer folder's git config is content the user did not write, so every
+// git call pins these at command-line scope (GIT_CONFIG_COUNT), the scope
+// that beats a repository's own config. safe.bareRepository needs git 2.38.
+export const SAFE_GIT_CONFIG = Object.freeze([
+  ["safe.bareRepository", "explicit"],
+  ["core.fsmonitor", "false"],
+  ["log.showSignature", "false"],
+]);
+
+/**
+ * env plus SAFE_GIT_CONFIG, appended after any GIT_CONFIG_* the env already
+ * carries, and with lazy object fetching off (git 2.45+).
+ */
+export function withSafeGitConfig(env) {
+  const out = { ...env, GIT_NO_LAZY_FETCH: "1" };
+  const prior = Number.parseInt(out.GIT_CONFIG_COUNT ?? "", 10);
+  let n = Number.isInteger(prior) && prior > 0 ? prior : 0;
+  for (const [key, value] of SAFE_GIT_CONFIG) {
+    out[`GIT_CONFIG_KEY_${n}`] = key;
+    out[`GIT_CONFIG_VALUE_${n}`] = value;
+    n += 1;
+  }
+  out.GIT_CONFIG_COUNT = String(n);
+  return out;
+}
+
 // Never let git block on an interactive credential/askpass prompt (would hang
 // the MCP server); fail fast instead. Timeout bounds a wedged network op.
 const GIT_OPTS = {
   timeout: GIT_TIMEOUT_MS,
-  env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  env: withSafeGitConfig({ ...process.env, GIT_TERMINAL_PROMPT: "0" }),
   maxBuffer: 16 * 1024 * 1024,
 };
 
@@ -64,9 +90,14 @@ export function scrub(text) {
   return out + value.slice(copied);
 }
 
-export async function runGit(root, args, { allowFailure = false, input, trim = true } = {}) {
+// For calls that only read the local repository: no transport at all, so
+// nothing a folder's config names can be reached on older git either.
+const LOCAL_ONLY_ENV = { ...GIT_OPTS.env, GIT_ALLOW_PROTOCOL: "" };
+
+export async function runGit(root, args, { allowFailure = false, input, trim = true, localOnly = false } = {}) {
   try {
-    const pending = execFileAsync("git", args, { cwd: root, ...GIT_OPTS });
+    const opts = localOnly ? { ...GIT_OPTS, env: LOCAL_ONLY_ENV } : GIT_OPTS;
+    const pending = execFileAsync("git", args, { cwd: root, ...opts });
     if (input !== undefined) {
       pending.child.stdin.on("error", () => {}); // git may refuse before reading
       pending.child.stdin.end(input);

@@ -67,16 +67,17 @@ export function readBody(req) {
 }
 
 /**
- * Guard for state-changing requests, shared by the service routes and the
- * playground's editor endpoints. No-op for non-mutating methods. Returns true
- * if it wrote a 403 (caller must stop), false to proceed.
+ * Guard run before every service route. Every request must name a loopback
+ * Host; state-changing requests must also be same-origin. Returns true if it
+ * wrote a 403 (caller must stop), false to proceed.
  */
-export function guardMutatingRequest(req, res) {
-  if (!MUTATING.has(req.method)) return false;
+export function guardRequest(req, res) {
   // DNS-rebinding defense: a rebound domain can make a remote page's request
   // look same-origin, so the Host must be a loopback name (we bind 127.0.0.1).
+  // Every method, reads included.
   const hostname = (req.headers.host || "").replace(/:\d+$/, "");
   if (!LOCAL_HOSTS.has(hostname)) { json(res, 403, { error: "Untrusted Host header" }); return true; }
+  if (!MUTATING.has(req.method)) return false;
   // CSRF: block cross-origin state-changing requests (add MCP source = command
   // spawn, git clone, file/section write). Same-origin and non-browser callers
   // (curl/tests send neither header) are allowed.

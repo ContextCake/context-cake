@@ -19,6 +19,7 @@ import { probeDocs } from "../sources/okf-local.mjs";
 import { FILES_EXTENSIONS } from "../sources/files.mjs";
 import { createMcpSource } from "../sources/mcp.mjs";
 import { buildSources } from "../sources/index.mjs";
+import { withSafeGitConfig } from "../sources/git-core.mjs";
 import { DEFAULT_API_BASE as DEFAULT_GITHUB_API_BASE } from "../sources/github.mjs";
 import {
   classifyManifest,
@@ -249,7 +250,7 @@ function isolatedGitEnv() {
   for (const [key, value] of Object.entries(process.env)) {
     if (!/^GIT_/i.test(key)) env[key] = value;
   }
-  return { ...env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" };
+  return withSafeGitConfig({ ...env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" });
 }
 
 // Two repository URLs can map to one slug (`a__b` from `a/b` and `a__b`), so
@@ -956,12 +957,12 @@ export function createSourceOperations({
 
       try {
         if (pulling) {
-          await execFileP("git", [...config, "-C", dir, "pull", "--ff-only"], { timeout: 60000, env, ...(signal ? { signal } : {}) });
+          await execFileP("git", [...config, "-C", dir, "pull", "--ff-only"], { timeout: 60000, env: withSafeGitConfig(env), ...(signal ? { signal } : {}) });
         } else {
           const args = [...config, "clone", "--depth", "1"];
           if (ref) args.push("--branch", ref);
           args.push(url, dir);
-          await execFileP("git", args, { timeout: 120000, env, ...(signal ? { signal } : {}) });
+          await execFileP("git", args, { timeout: 120000, env: withSafeGitConfig(env), ...(signal ? { signal } : {}) });
         }
         return;
       } catch (err) {

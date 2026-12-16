@@ -25,7 +25,7 @@ code() { [ "$2" = "$1" ] && pass "$3 ($2)" || fail "$3 (got $2, want $1)"; }
 
 # ---- fixtures: a temp OKF bundle + a symlink escaping it + a manifest --------
 mkdir -p "$TMP/bundle" "$TMP/outside"
-printf 'SECRET\n' > "$TMP/outside/secret.txt"
+printf '# Secret\n\nSECRET\n' > "$TMP/outside/secret.txt"
 ln -s "$TMP/outside/secret.txt" "$TMP/bundle/escape.md"
 FENCE='```'
 {
@@ -66,6 +66,9 @@ echo "CSRF + DNS-rebinding guard"
 code 403 "$(C -X POST -H 'content-type: application/json' -H 'Sec-Fetch-Site: cross-site' -d '{}' "$BASE/api/sources")" "cross-site POST blocked"
 code 403 "$(C -X POST -H 'content-type: application/json' -H 'Origin: http://evil.com' -d '{}' "$BASE/api/sources")" "cross-origin Origin blocked"
 code 403 "$(C -X POST -H 'content-type: application/json' -H 'Host: evil.com' -d '{}' "$BASE/api/sources")" "non-loopback Host blocked"
+code 403 "$(C -H 'Host: evil.com' "$BASE/api/file?path=t/deploy.md")" "non-loopback Host blocked on a file read"
+code 403 "$(C -H 'Host: evil.com' "$BASE/api/graph")" "non-loopback Host blocked on a graph read"
+code 404 "$(C "$BASE/api/resolve?concept=escape")" "symlinked concept does not resolve outside the layer"
 
 echo "git transport allowlist (no network)"
 code 400 "$(C -X POST -H 'content-type: application/json' -d '{"kind":"github","name":"x","level":1,"repo":"ext::sh -c whoami"}' "$BASE/api/sources")" "ext:: transport rejected"

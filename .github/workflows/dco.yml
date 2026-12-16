@@ -1,17 +1,12 @@
 name: DCO
 
+# Called by ci.yml, so the sign-off result is part of the `CI / required` check.
 on:
-  pull_request:
-    branches:
-      - main
+  workflow_call:
 
 permissions:
   contents: read
   pull-requests: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   sign-off:
@@ -21,7 +16,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Full history: the check compares against the fork point with the base
           # branch, so both parents of the pull request merge ref must be

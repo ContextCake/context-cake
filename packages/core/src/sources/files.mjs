@@ -12,7 +12,7 @@ import { splitFrontmatter } from "../frontmatter.mjs";
 import { createFenceTracker, createKeyAllocator } from "../headings.mjs";
 import {
   parseConcept, parseHeadingAttrs, normalizeConceptId, normalizeHeading,
-  matchHeadingLine, stripAttrGroups, walkDocs, walkDocEntries, withDocumentDate, localDate, MAX_DOC_BYTES, realPathInRoot,
+  matchHeadingLine, stripAttrGroups, walkDocs, walkDocEntries, withDocumentDate, localDate, MAX_DOC_BYTES, readFileInRoot,
 } from "./okf-local.mjs";
 
 // loadConcept resolution order on id collision (e.g. notes.md + notes.txt).
@@ -45,26 +45,12 @@ export function createFilesSource({ name, level, root, limits = null }) {
         : FILES_EXTENSIONS;
       for (const ext of order) {
         const filePath = path.join(root, `${safeId}${ext}`);
-        // A link out of the root is a miss, like okf-local (see realPathInRoot).
-        const realFile = await realPathInRoot(root, filePath);
-        if (realFile === null) continue;
-        let stat;
-        try {
-          stat = await fsp.stat(realFile);
-        } catch {
-          continue; // missing under this extension — try the next one
-        }
-        // Stat first, then read: an oversized document must never be allocated.
-        // Falling through to the next extension rather than returning is what
-        // keeps this consistent with the walk, which drops only the one file
-        // over the cap and leaves any sibling under another extension listed.
-        if (stat.size > MAX_DOC_BYTES) continue;
-        let content;
-        try {
-          content = await fsp.readFile(realFile, "utf8");
-        } catch {
-          continue;
-        }
+        // Missing, outside the root, or over the cap falls through to the next
+        // extension: the walk drops only that one file, and leaves any sibling
+        // under another extension listed.
+        const file = await readFileInRoot(root, filePath, MAX_DOC_BYTES);
+        if (file === null) continue;
+        const { content, stat } = file;
         // localDate, not toISOString: dates are local-calendar days everywhere
         // else in the engine, and UTC slicing shifts them a day near midnight.
         return parseFile(content, localDate(stat.mtime), path.basename(filePath, ext), ext);

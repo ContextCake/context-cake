@@ -17,6 +17,10 @@ import path from "node:path";
 // mid-use would just turn into extra reads through it, not a correctness bug.
 const DEFAULT_MAX_ENTRIES = 5000;
 
+// Stamped on every disk entry. Bump it when what an adapter may read changes, so
+// entries written under the old rules are not served for the rest of their TTL.
+const DISK_FORMAT = 2;
+
 export function withCache(source, { ttlMs = 300000, cacheDir = null, namespace = null, maxEntries = DEFAULT_MAX_ENTRIES } = {}) {
   const memory = new Map(); // cache key -> { value, storedAt }, insertion order = recency (see touch())
   // The listing answer lives outside the capped map, on its own. A full index
@@ -52,7 +56,9 @@ export function withCache(source, { ttlMs = 300000, cacheDir = null, namespace =
     try {
       const stat = fs.statSync(diskPath(key));
       if (Date.now() - stat.mtimeMs >= ttlMs) return null; // file mtime = entry age
-      return { value: JSON.parse(fs.readFileSync(diskPath(key), "utf8")), storedAt: stat.mtimeMs };
+      const entry = JSON.parse(fs.readFileSync(diskPath(key), "utf8"));
+      if (entry?.format !== DISK_FORMAT) return null;
+      return { value: entry.value, storedAt: stat.mtimeMs };
     } catch {
       return null;
     }
@@ -63,7 +69,7 @@ export function withCache(source, { ttlMs = 300000, cacheDir = null, namespace =
     try {
       fs.mkdirSync(dir, { recursive: true });
       const tmp = `${diskPath(key)}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(value));
+      fs.writeFileSync(tmp, JSON.stringify({ format: DISK_FORMAT, value }));
       fs.renameSync(tmp, diskPath(key)); // atomic: a reader never sees a partial entry
     } catch {
       // a cache write failure must never break the read that produced the value

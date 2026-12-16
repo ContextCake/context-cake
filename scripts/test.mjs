@@ -50,6 +50,7 @@ const SUITES = [
   { group: "unit", name: "snapshot-reuse", ...node("snapshot-reuse.test.mjs") },
   { group: "unit", name: "memory-pressure", ...node("memory-pressure.test.mjs") },
   { group: "unit", name: "cache-source", ...node("cache-source.test.mjs") },
+  { group: "unit", name: "engine-hardening", ...node("engine-hardening.test.mjs") },
   { group: "unit", name: "layer-files", ...node("layer-files.test.mjs") },
   { group: "unit", name: "heading-scan", ...node("heading-scan.test.mjs") },
   { group: "unit", name: "frontmatter", ...node("frontmatter.test.mjs") },

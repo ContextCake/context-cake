@@ -153,21 +153,11 @@ export function createOkfLocalSource({ name, level, root, limits = null }) {
       const filePath = path.join(root, `${safeId}.md`);
       // Read through the checked real path, so the link cannot be swapped
       // between the containment check and the read.
-      const realFile = await realPathInRoot(root, filePath);
-      if (realFile === null) return null;
-      // Stat before read, not alongside it: the point of the cap is to never
-      // allocate the file, so its size has to be known first. The walk applies
-      // the same ceiling, so this only fires for a live single-concept read.
-      const bytes = await fileSize(realFile);
-      if (bytes === null) return null; // missing or unreadable — a miss, not a crash
-      if (bytes > MAX_DOC_BYTES) return null;
-      let content;
-      try {
-        content = await fsp.readFile(realFile, "utf8");
-      } catch {
-        return null;
-      }
-      return withDocumentDate(parseConcept(content), await documentDate(filePath));
+      // The walk applies the same size ceiling, so it only fires here for a
+      // live single-concept read.
+      const file = await readFileInRoot(root, filePath, MAX_DOC_BYTES);
+      if (file === null) return null; // missing, unreadable or too big: a miss, not a crash
+      return withDocumentDate(parseConcept(file.content), await documentDate(filePath));
     },
     async listConceptIds({ signal = null, notes = null } = {}) {
       const files = await walkDocs(root, [".md"], limits, { signal, notes });
@@ -616,11 +606,31 @@ export async function realPathInRoot(root, filePath) {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) ? real : null;
 }
 
-async function fileSize(filePath) {
+/**
+ * `{ content, stat }` for a file inside root, or null. The bytes come from the
+ * descriptor that was checked: after opening, the path must still resolve to
+ * the same place and the same file, so swapping a link in between the check and
+ * the read is a miss. Sized before reading, so an oversized file is never
+ * allocated. `afterCheck` is a test seam for that swap.
+ */
+export async function readFileInRoot(root, filePath, maxBytes, { afterCheck = null } = {}) {
+  const real = await realPathInRoot(root, filePath);
+  if (real === null) return null;
+  await afterCheck?.();
+  let handle = null;
   try {
-    return (await fsp.stat(filePath)).size;
+    // NONBLOCK: a pipe swapped in must not hang the open.
+    handle = await fsp.open(real, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || opened.size > BigInt(maxBytes)) return null;
+    if (await realPathInRoot(root, real) !== real) return null;
+    const named = await fsp.stat(real, { bigint: true });
+    if (named.dev !== opened.dev || named.ino !== opened.ino) return null;
+    return { content: await handle.readFile("utf8"), stat: await handle.stat() };
   } catch {
-    return null; // vanished or unreadable between readdir and stat — let the read path decide
+    return null;
+  } finally {
+    await handle?.close();
   }
 }
 

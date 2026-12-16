@@ -25,6 +25,14 @@ describe('URL filtering', () => {
     expect(safeUrl('vbscript:msgbox')).toBeNull()
   })
 
+  it('rejects protocol-relative URLs in every spelling a browser accepts', () => {
+    for (const url of ['//example.com', '  //example.com', '/\\example.com', '/\t/example.com']) {
+      expect(safeUrl(url), JSON.stringify(url)).toBeNull()
+    }
+    expect(safeUrl('/docs/a.md')).toBe('/docs/a.md')
+    expect(safeUrl('../a.md')).toBe('../a.md')
+  })
+
   it('allows ordinary navigational URLs', () => {
     expect(safeUrl('https://example.com')).toBe('https://example.com')
     expect(safeUrl('mailto:x@y.z')).toBe('mailto:x@y.z')

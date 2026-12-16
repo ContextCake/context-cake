@@ -63,20 +63,21 @@ export interface ResolveAllResult {
   indexingSources?: string[]
 }
 
+/** `signal` on a read lets the caller abandon it; the request deadline still applies. */
 export interface DataSource {
-  contextResolutionDecisions?(): Promise<ContextResolutionDecision[]>
+  contextResolutionDecisions?(signal?: AbortSignal): Promise<ContextResolutionDecision[]>
   readonly mode: Mode
-  graph(): Promise<GraphSummary>
+  graph(signal?: AbortSignal): Promise<GraphSummary>
   resolve(id: string): Promise<ResolvedConcept>
   /** Resolve every concept in one pass (one request / one sources-open in live mode). */
-  resolveAll(): Promise<ResolveAllResult>
+  resolveAll(signal?: AbortSignal): Promise<ResolveAllResult>
   listConcepts(): Promise<string[]>
   /**
    * The cheap progress/health poll. `null` means this backend has no
    * `/api/status` route (an engine older than the console) — callers fall back
    * to reading progress off the graph.
    */
-  status(): Promise<StatusSummary | null>
+  status(signal?: AbortSignal): Promise<StatusSummary | null>
   /**
    * Full-text search over section content (GET /api/search), for the
    * Knowledge search box. `null` means the same thing it means for `status()`
@@ -85,7 +86,7 @@ export interface DataSource {
    * rather than reading its own bundle.
    */
   search(query: string, limit?: number, options?: SearchOptions): Promise<SearchHit[] | null>
-  conflictResolutions(): Promise<ConflictResolutionRecord[]>
+  conflictResolutions(signal?: AbortSignal): Promise<ConflictResolutionRecord[]>
   resolveConflict(request: ResolveConflictRequest): Promise<ConflictResolutionRecord>
   /**
    * The list the Discrepancy Center draws from — compact rows plus the
@@ -95,7 +96,7 @@ export interface DataSource {
    * `compact`) and computes one locally. `null` means no discrepancies route
    * at all — the legacy resolve-all path.
    */
-  discrepancies(): Promise<DiscrepanciesResponse | null>
+  discrepancies(signal?: AbortSignal): Promise<DiscrepanciesResponse | null>
   /**
    * One full record (`?id=`) for the row on screen — history, untruncated
    * values. `null` when it is no longer open (or the engine predates the
@@ -110,7 +111,7 @@ export interface DataSource {
    * says so (`fallback: 'sequential'`); a dry run then checks nothing.
    */
   decideDiscrepancies(request: DiscrepancyBatchRequest): Promise<DiscrepancyBatchResponse>
-  discrepancyRules(): Promise<{ rules: DiscrepancyRule[]; suggestions: DiscrepancyRuleSuggestion[] }>
+  discrepancyRules(signal?: AbortSignal): Promise<{ rules: DiscrepancyRule[]; suggestions: DiscrepancyRuleSuggestion[] }>
   createDiscrepancyRule(suggestionId: string): Promise<DiscrepancyRule>
   patchDiscrepancyRule(id: string, changes: { mode?: 'recommend' | 'automatic'; enabled?: boolean }): Promise<DiscrepancyRule>
   promoteDiscrepancyRule(id: string, confirm: boolean): Promise<Record<string, unknown>>
@@ -259,6 +260,8 @@ export function isTimeout(e: unknown): boolean {
  * playground's `/console/` static mount (same-origin `/api/*` available).
  */
 export function selectMode(): Mode {
+  // A live-only build ships no demo data, so there is nothing else to select.
+  if (import.meta.env.MODE === 'live') return 'live'
   if (typeof window === 'undefined') return 'demo'
   const params = new URLSearchParams(window.location.search)
   const forced = params.get('mode')
@@ -405,28 +408,28 @@ class DemoSource implements DataSource {
 
 class LiveSource implements DataSource {
   readonly mode = 'live'
-  async graph(): Promise<GraphSummary> { return this.get<GraphSummary>('/api/graph') }
-  async resolve(id: string): Promise<ResolvedConcept> {
-    return this.get<ResolvedConcept>(`/api/resolve?concept=${encodeURIComponent(id)}`)
+  async graph(signal?: AbortSignal): Promise<GraphSummary> { return this.get<GraphSummary>('/api/graph', signal) }
+  async resolve(id: string, signal?: AbortSignal): Promise<ResolvedConcept> {
+    return this.get<ResolvedConcept>(`/api/resolve?concept=${encodeURIComponent(id)}`, signal)
   }
-  async resolveAll(): Promise<ResolveAllResult> {
+  async resolveAll(signal?: AbortSignal): Promise<ResolveAllResult> {
     try {
-      return await this.get<ResolveAllResult>('/api/resolve-all')
+      return await this.get<ResolveAllResult>('/api/resolve-all', signal)
     } catch (e) {
       // An older server without the bulk endpoint: fall back to per-concept
       // requests, bounded so we don't stampede it (each /api/resolve re-opens
       // every source server-side).
       if (!(e instanceof LiveDataError && e.kind === 'bad-status' && e.status === 404)) throw e
-      const ids = await this.listConcepts()
+      const ids = await this.listConcepts(signal)
       const concepts: ResolvedConcept[] = []
       const errors: { concept: string; error: string }[] = []
       const POOL = 6
       let next = 0
       const worker = async () => {
-        while (next < ids.length) {
+        while (next < ids.length && !signal?.aborted) {
           const id = ids[next++]
           try {
-            concepts.push(await this.resolve(id))
+            concepts.push(await this.resolve(id, signal))
           } catch (err) {
             errors.push({ concept: id, error: err instanceof Error ? err.message : String(err) })
           }
@@ -436,13 +439,13 @@ class LiveSource implements DataSource {
       return { concepts, errors }
     }
   }
-  async listConcepts(): Promise<string[]> {
-    const g = await this.graph()
+  async listConcepts(signal?: AbortSignal): Promise<string[]> {
+    const g = await this.graph(signal)
     return g.concepts.map((c) => c.id)
   }
-  async status(): Promise<StatusSummary | null> {
+  async status(signal?: AbortSignal): Promise<StatusSummary | null> {
     try {
-      return await this.get<StatusSummary>('/api/status')
+      return await this.get<StatusSummary>('/api/status', signal)
     } catch (error) {
       // An engine older than this console has no cheap status route. Say so
       // (null) rather than throwing, so the store falls back to reading
@@ -451,9 +454,9 @@ class LiveSource implements DataSource {
       throw error
     }
   }
-  async contextResolutionDecisions(): Promise<ContextResolutionDecision[]> {
+  async contextResolutionDecisions(signal?: AbortSignal): Promise<ContextResolutionDecision[]> {
     try {
-      const result = await this.get<{ decisions: ContextResolutionDecision[] }>('/api/context-resolutions')
+      const result = await this.get<{ decisions: ContextResolutionDecision[] }>('/api/context-resolutions', signal)
       if (!Array.isArray(result.decisions)) throw new LiveDataError('bad-shape', 'Context resolution history was incomplete.')
       return result.decisions
     }
@@ -475,9 +478,9 @@ class LiveSource implements DataSource {
       throw error
     }
   }
-  async conflictResolutions(): Promise<ConflictResolutionRecord[]> {
+  async conflictResolutions(signal?: AbortSignal): Promise<ConflictResolutionRecord[]> {
     try {
-      return (await this.get<{ resolutions: ConflictResolutionRecord[] }>('/api/conflict-resolutions')).resolutions
+      return (await this.get<{ resolutions: ConflictResolutionRecord[] }>('/api/conflict-resolutions', signal)).resolutions
     } catch (error) {
       // Compatibility with an older read-only service: conflicts still render,
       // but no past decisions are invented.
@@ -493,14 +496,14 @@ class LiveSource implements DataSource {
     })
     return response.resolution
   }
-  async discrepancies(): Promise<DiscrepanciesResponse | null> {
+  async discrepancies(signal?: AbortSignal): Promise<DiscrepanciesResponse | null> {
     // Compact rows carry everything the list, the grouping and a decision
     // need (id, revision, kind, status, candidates, ≤240-char previews) and
     // the summary rides in the same envelope. Full history and full values
     // arrive per row through discrepancyDetail(). An older engine ignores the
     // parameter and answers the old full-record shape, which the adapter
     // also understands — only a missing route (404) means "no discrepancies".
-    try { return await this.get<DiscrepanciesResponse>('/api/discrepancies?fields=compact') }
+    try { return await this.get<DiscrepanciesResponse>('/api/discrepancies?fields=compact', signal) }
     catch (error) {
       if (error instanceof LiveDataError && error.kind === 'bad-status' && error.status === 404) return null
       throw error
@@ -597,8 +600,8 @@ class LiveSource implements DataSource {
     merged.ok = merged.failed === 0 && (merged.notAttempted ?? 0) === 0 && !merged.error
     return merged
   }
-  async discrepancyRules(): Promise<{ rules: DiscrepancyRule[]; suggestions: DiscrepancyRuleSuggestion[] }> {
-    return this.get('/api/discrepancy-rules')
+  async discrepancyRules(signal?: AbortSignal): Promise<{ rules: DiscrepancyRule[]; suggestions: DiscrepancyRuleSuggestion[] }> {
+    return this.get('/api/discrepancy-rules', signal)
   }
   async createDiscrepancyRule(suggestionId: string): Promise<DiscrepancyRule> {
     return (await this.request<{ rule: DiscrepancyRule }>('/api/discrepancy-rules', {
@@ -652,8 +655,11 @@ class LiveSource implements DataSource {
     })
     return out?.ok === true
   }
-  private async get<T>(path: string): Promise<T> {
-    return this.request<T>(path, { headers: { accept: 'application/json' } })
+  private async get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>(path, {
+      headers: { accept: 'application/json' },
+      ...(signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(API_TIMEOUT_MS)]) } : {}),
+    })
   }
   private async request<T>(path: string, init: RequestInit): Promise<T> {
     let res: Response

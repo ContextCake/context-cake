@@ -20,6 +20,8 @@
    base00 is the caption tone. And base01 on base2 is 4.4:1, so light
    content surfaces stay on base3; only the sidebar/toolbar (`--cc-header-bg`)
    wears base2, which is how Solarized editors draw their chrome. */
+/* faint/caption/body: where the official tone misses WCAG AA on the console's
+   surfaces, it is mixed toward this family's ink (see contrast.test.ts). */
 
 :root[data-palette="solarized"][data-theme="light"],
 .cc-theme-swatch[data-palette="solarized"][data-theme="light"] {
@@ -29,9 +31,9 @@
   --cc-header-bg: #eee8d5;
   --cc-canvas-bg: #fdf6e3;
   --cc-ink: #073642;
-  --cc-body: #586e75;
-  --cc-caption: #657b83;
-  --cc-faint: #93a1a1;
+  --cc-body: color-mix(in srgb, #586e75 90%, #073642);
+  --cc-caption: color-mix(in srgb, #657b83 74%, #073642);
+  --cc-faint: color-mix(in srgb, #93a1a1 52%, #073642);
   --cc-layer-company: #268bd2;
   --cc-layer-team: #2aa198;
   --cc-layer-personal: #b58900;
@@ -47,9 +49,9 @@
   --cc-header-bg: #073642;
   --cc-canvas-bg: #002b36;
   --cc-ink: #eee8d5;
-  --cc-body: #93a1a1;
-  --cc-caption: #839496;
-  --cc-faint: #586e75;
+  --cc-body: color-mix(in srgb, #93a1a1 74%, #eee8d5);
+  --cc-caption: color-mix(in srgb, #839496 64%, #eee8d5);
+  --cc-faint: color-mix(in srgb, #586e75 48%, #eee8d5);
   --cc-layer-company: #268bd2;
   --cc-layer-team: #2aa198;
   --cc-layer-personal: #b58900;

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   adaptConcept, adaptConflicts, adaptDiscrepancies, adaptSources, apiFetch, computeLevelBuckets, computeSourceBuckets, isCompactRecord,
   LiveDataError, mergeSourceStatus, runSequentially, selectMode, trivialConflictReason,
+  createDataSource,
 } from './api'
 import type { DiscrepancyRecord, GraphSummary, ResolvedConcept } from './types'
 
@@ -34,6 +35,13 @@ describe('selectMode', () => {
   it('forces live via ?mode=live', () => {
     stubLocation('?mode=live', '/')
     expect(selectMode()).toBe('live')
+  })
+
+  it('is always live in a live-only build, which ships no demo data', () => {
+    vi.stubEnv('MODE', 'live')
+    stubLocation('?mode=demo', '/')
+    expect(selectMode()).toBe('live')
+    vi.unstubAllEnvs()
   })
 
   it('forces demo via ?mode=demo even under /console', () => {
@@ -1234,5 +1242,21 @@ describe('DemoSource discrepancy simulation', () => {
     // The detail route is the same record.
     expect((await source.discrepancyDetail(first.id))?.id).toBe(first.id)
     expect(await source.discrepancyDetail('nope')).toBeNull()
+  })
+})
+
+describe('abandoning a read', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('aborts the request when the caller\'s signal does', async () => {
+    const fetch = vi.fn((_path: string, _init: RequestInit) => new Promise<Response>(() => {}))
+    vi.stubGlobal('fetch', fetch)
+    const caller = new AbortController()
+    void createDataSource('live').graph(caller.signal)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+    const sent = fetch.mock.calls[0][1].signal!
+    expect(sent.aborted).toBe(false)
+    caller.abort()
+    expect(sent.aborted).toBe(true)
   })
 })

@@ -509,7 +509,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const bucketsRef = useRef<ReturnType<typeof computeSourceBuckets> | null>(null)
   const compactRef = useRef<Map<string, Concept>>(new Map())
   const loadedDetailsRef = useRef<string[]>([])
-  const detailInFlightRef = useRef<Set<string>>(new Set())
+  // id → the world its read was asked in. `worldRef` moves every time a
+  // refetch rebuilds the compact rows: a read from an earlier world may hold
+  // older content, so it is dropped and never blocks the fresh read.
+  const worldRef = useRef(0)
+  const detailInFlightRef = useRef<Map<string, number>>(new Map())
   // NB: `selConceptRef` (declared with the other selection refs below) is
   // read inside readAll — the binding exists by the time any async pass runs.
 
@@ -520,12 +524,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // the graph-first path created.
     if (!compactRef.current.has(id)) return
     if (loadedDetailsRef.current.includes(id)) return
-    if (detailInFlightRef.current.has(id)) return
-    detailInFlightRef.current.add(id)
+    const world = worldRef.current
+    if (detailInFlightRef.current.get(id) === world) return
+    detailInFlightRef.current.set(id, world)
     try {
       const resolved = await source.resolve(id)
+      if (world !== worldRef.current) return // a refetch rebuilt the world mid-flight
       const buckets = bucketsRef.current
-      if (!buckets || !compactRef.current.has(id)) return // a refetch rebuilt the world mid-flight
+      if (!buckets || !compactRef.current.has(id)) return
       const full = adaptConcept(resolved, buckets)
       const order = loadedDetailsRef.current.filter((held) => held !== id)
       order.push(id)
@@ -545,13 +551,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // large-vault condition this path exists for, and "a background
       // failure is never silent" means never a permanent spinner either.
       // Selection changes make the retry a no-op; success clears it.
+      if (world !== worldRef.current) return
       if (detailRetryRef.current) clearTimeout(detailRetryRef.current)
       detailRetryRef.current = setTimeout(() => {
         detailRetryRef.current = null
         if (selConceptRef.current === id) void loadConceptDetail(id)
       }, 2500)
     } finally {
-      detailInFlightRef.current.delete(id)
+      if (detailInFlightRef.current.get(id) === world) detailInFlightRef.current.delete(id)
     }
   }, [source])
 
@@ -571,7 +578,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // record does not carry.
   const compactConflictRef = useRef<Map<string, Conflict>>(new Map())
   const loadedConflictDetailsRef = useRef<string[]>([])
-  const conflictDetailInFlightRef = useRef<Set<string>>(new Set())
+  const conflictDetailInFlightRef = useRef<Map<string, number>>(new Map())
   const coverageRef = useRef(true)
   // One retry timer per id, cleared on success and on unmount — a single
   // shared timer let a second failing row cancel the first row's retry.
@@ -583,13 +590,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const loadDiscrepancyDetail = useCallback(async (id: string) => {
     if (!compactConflictRef.current.has(id)) return
     if (loadedConflictDetailsRef.current.includes(id)) return
-    if (conflictDetailInFlightRef.current.has(id)) return
+    const world = worldRef.current
+    if (conflictDetailInFlightRef.current.get(id) === world) return
     if (!source.discrepancyDetail) return
-    conflictDetailInFlightRef.current.add(id)
+    conflictDetailInFlightRef.current.set(id, world)
     try {
       const record = await source.discrepancyDetail(id)
+      if (world !== worldRef.current) return // a refetch rebuilt the world mid-flight
       const buckets = bucketsRef.current
-      if (!buckets || !compactConflictRef.current.has(id)) return // a refetch rebuilt the world mid-flight
+      if (!buckets || !compactConflictRef.current.has(id)) return
       // Gone from the projection between the list and this read (decided
       // elsewhere, or the source moved): leave the compact row; the next
       // refetch drops it. Marking it loaded would show an empty history as
@@ -622,6 +631,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // Same retry-while-selected policy as concepts: the compact row stays
       // (a skeleton, never an empty panel) and the load tries again while
       // this row is still the one on screen.
+      if (world !== worldRef.current) return
       const previous = conflictDetailRetryRef.current.get(id)
       if (previous) clearTimeout(previous)
       conflictDetailRetryRef.current.set(id, setTimeout(() => {
@@ -629,7 +639,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (selConflictRef.current === id) void loadDiscrepancyDetail(id)
       }, 2500))
     } finally {
-      conflictDetailInFlightRef.current.delete(id)
+      if (conflictDetailInFlightRef.current.get(id) === world) conflictDetailInFlightRef.current.delete(id)
     }
   }, [source])
 
@@ -653,6 +663,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // a real vault meant a 620ms, 150MB response for every tick of a counter.
   useEffect(() => {
     let cancelled = false
+    // Aborted with the loop: a restart (every decision causes one) must not
+    // leave the old loop's heavy reads running on the engine.
+    const reads = new AbortController()
+    const { signal } = reads
     let timer: ReturnType<typeof setTimeout> | undefined
     let failures = 0
     let running = false
@@ -717,7 +731,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
      * own — see the gate at the end.
      */
     const readAll = async (fallbackGeneration?: number): Promise<boolean> => {
-      const g = await source.graph()
+      const g = await source.graph(signal)
       if (cancelled) return false
       setSources(adaptSources(g))
       applyIndexing(g.indexingSources ?? [])
@@ -748,10 +762,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // the white-window half of the large-vault failure. Full documents now
       // arrive one concept at a time on selection (loadConceptDetail below).
       const [resolutionHistory, discrepancyPayload, rulePayload, contextDecisionPayload] = await Promise.all([
-        source.conflictResolutions(),
-        source.discrepancies ? source.discrepancies() : Promise.resolve(null),
-        source.discrepancyRules ? source.discrepancyRules().catch(() => ({ rules: [], suggestions: [] })) : Promise.resolve({ rules: [], suggestions: [] }),
-        source.contextResolutionDecisions ? source.contextResolutionDecisions() : Promise.resolve([]),
+        source.conflictResolutions(signal),
+        source.discrepancies ? source.discrepancies(signal) : Promise.resolve(null),
+        source.discrepancyRules ? source.discrepancyRules(signal).catch(() => ({ rules: [], suggestions: [] })) : Promise.resolve({ rules: [], suggestions: [] }),
+        source.contextResolutionDecisions ? source.contextResolutionDecisions(signal) : Promise.resolve([]),
       ])
       if (cancelled) return false
       // Capability is judged by the ANSWER, not only by the method: a live
@@ -762,7 +776,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // an engine that old predates every large-vault feature, so its corpora
       // are small, and it costs one extra round trip there and nowhere else.
       const legacy = discrepancyPayload === null
-      const legacyAll = legacy ? await source.resolveAll() : null
+      const legacyAll = legacy ? await source.resolveAll(signal) : null
       if (cancelled) return false
       const indexing = discrepancyPayload?.indexing ?? legacyAll?.indexing ?? g.indexing ?? false
       const resolvingSources = discrepancyPayload?.indexingSources ?? legacyAll?.indexingSources
@@ -815,6 +829,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const compact = legacy
         ? (legacyAll?.concepts ?? []).map((c) => adaptConcept(c, buckets))
         : g.concepts.map((row) => attachConflictStubs(adaptGraphConcept(row, levelBySource, buckets), derivedConflicts))
+      worldRef.current += 1
       compactRef.current = new Map(compact.map((c) => [c.id, c]))
       loadedDetailsRef.current = []
       // Only rows born compact are detail-loadable; full rows never enter the
@@ -928,7 +943,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         let active = false
         if (hasStatusRoute) {
-          const status = await source.status()
+          const status = await source.status(signal)
           if (cancelled) return
           if (status === null) hasStatusRoute = false
           else active = await applyStatus(status)
@@ -984,7 +999,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Demo mode never probes — there is no engine behind it to ask.
         if (source.mode === 'live' && hasStatusRoute) {
           try {
-            const status = await source.status()
+            const status = await source.status(signal)
             if (!cancelled) {
               if (status === null) hasStatusRoute = false
               else active = await applyStatus(status)
@@ -1046,6 +1061,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void bootstrap()
     return () => {
       cancelled = true
+      reads.abort()
       clearTimer()
       pollNowRef.current = null
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)

@@ -48,6 +48,9 @@ const SAFE_SCHEME = /^(https?:|mailto:|#|\/|\.{0,2}\/)/i
 export function safeUrl(raw: string): string | null {
   const url = raw.trim()
   if (!url || !SAFE_SCHEME.test(url)) return null
+  // Protocol-relative: browsers read `\` as `/` and drop tabs and newlines, so
+  // any two leading slashes of either kind name another host.
+  if (/^[/\\]{2}/.test(url.replace(/[\t\n\r]/g, ''))) return null
   return url
 }
 

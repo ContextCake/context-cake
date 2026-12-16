@@ -17,6 +17,7 @@ npm run test:cli-status
 npm run smoke   # headless boot check: service up, token enforced, exits
 npm run smoke:bootfail
 npm run smoke:relaunch   # engine restart re-points the window at the new origin
+npm run smoke:crash      # bounded restarts and source quarantine
 npm run test:isolation   # engine must not block the UI thread, and must keep
                          # answering itself (3,000-doc / ~90MB corpus)
 npm run icon    # regenerate build/icon.icns + icon-master-1024.png from assets/brand/contextcake-app-icon.svg
@@ -132,7 +133,21 @@ CC_DEB_MAINTAINER="Name <address>" npm run dist:linux   # the x64 .deb (runs on 
   (`npm run smoke` now fails on an unacked reload — verified by suppressing the
   ack, where the pre-change code printed `SMOKE OK`). Never make these reject:
   the settings-pull path does not await them, and an unhandled rejection on the
-  main process is the fatal handler.
+  main process loses the outcome.
+- **An unhandled rejection is fatal only during boot.**
+  `src/main/process-errors.mjs` logs it afterwards; `uncaughtException` stays
+  fatal. Boot failures reach `handleFatal` through `whenReady().catch`.
+- **The CSP and permission rules live in `src/main/session-policy.mjs`**, set
+  on the session for the engine origin only (`npm run smoke` checks the
+  header). A new external `fetch`, frame or web permission in the console needs
+  a change there; the console build also runs in plain browsers, so nothing
+  fails until it runs in the app.
+- **Packaged fuses (`electronFuses`) keep `runAsNode` on** for the CLI shim,
+  and turn `NODE_OPTIONS` and `--inspect` off. Dev runs have no fuses flipped.
+- **Settings sync field policy** is in `settings-sync.mjs`: `apiBase` and
+  `paths` travel; `auth`, `git` and `live` stay on the Mac that set them
+  (`applyPulledSources`). A new layer field must be added to `SOURCE_KEYS` or
+  every push that carries it fails.
 - **Every path that ends the app must stop the engine first** via
   `shutdownEngine()` in `main.mjs`. `app.exit()` does not fire `before-quit`,
   so skipping it makes a normal shutdown look like a crash and reports a
@@ -166,8 +181,8 @@ CC_DEB_MAINTAINER="Name <address>" npm run dist:linux   # the x64 .deb (runs on 
   `{ok: false}` on the `written` promise that `writeSettings`/
   `writeLocalSettings` hand back. `preferences:set` and `ui-state:set` await it
   and reject the `invoke`, which is how the renderer learns. `written` never
-  rejects, on purpose: an ignored return must not reach the main process's
-  `unhandledRejection`, which is `handleFatal`. Never restore a `finally` that
+  rejects, on purpose: an ignored return must not become an unhandled
+  rejection, which is only logged after boot. Never restore a `finally` that
   clears `unflushed` regardless of outcome — that is what made a failed write
   silently revert to the stale file while telling the console it was saved.
 - **`palette` (the theme family) is validated by slug shape, not by an enum

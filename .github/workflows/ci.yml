@@ -198,6 +198,14 @@ jobs:
         working-directory: apps/desktop
         run: npm run smoke:bootfail
 
+      - name: Engine crash recovery
+        working-directory: apps/desktop
+        run: npm run smoke:crash
+
+      - name: Engine relaunch
+        working-directory: apps/desktop
+        run: npm run smoke:relaunch
+
       # Guards the process split: engine work must never land back on the UI
       # thread, which is what froze the app during first-run setup.
       - name: Engine isolation (UI thread stays responsive while indexing)

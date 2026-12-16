@@ -17,7 +17,7 @@ export const autoUpdater = Object.assign(new EventEmitter(), {
     calls.manual++
     if (feed.latest === '0.7.5') this.emit('update-not-available')
     else this.emit('update-available', { version: feed.latest })
-    return { updateInfo: { version: feed.latest } }
+    return { isUpdateAvailable: feed.latest !== '0.7.5', updateInfo: { version: feed.latest } }
   },
   quitAndInstall() { calls.install++ },
 })

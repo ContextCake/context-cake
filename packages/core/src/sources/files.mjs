@@ -11,7 +11,7 @@ import path from "node:path";
 import { splitFrontmatter } from "../frontmatter.mjs";
 import {
   parseConcept, parseHeadingAttrs, normalizeConceptId, normalizeHeading,
-  matchHeadingLine, stripAttrGroups, walkDocs, walkDocEntries, withDocumentDate, localDate, MAX_DOC_BYTES,
+  matchHeadingLine, stripAttrGroups, walkDocs, walkDocEntries, withDocumentDate, localDate, MAX_DOC_BYTES, realPathInRoot,
 } from "./okf-local.mjs";
 
 // loadConcept resolution order on id collision (e.g. notes.md + notes.txt).
@@ -44,9 +44,12 @@ export function createFilesSource({ name, level, root, limits = null }) {
         : FILES_EXTENSIONS;
       for (const ext of order) {
         const filePath = path.join(root, `${safeId}${ext}`);
+        // A link out of the root is a miss, like okf-local (see realPathInRoot).
+        const realFile = await realPathInRoot(root, filePath);
+        if (realFile === null) continue;
         let stat;
         try {
-          stat = await fsp.stat(filePath);
+          stat = await fsp.stat(realFile);
         } catch {
           continue; // missing under this extension — try the next one
         }
@@ -57,7 +60,7 @@ export function createFilesSource({ name, level, root, limits = null }) {
         if (stat.size > MAX_DOC_BYTES) continue;
         let content;
         try {
-          content = await fsp.readFile(filePath, "utf8");
+          content = await fsp.readFile(realFile, "utf8");
         } catch {
           continue;
         }

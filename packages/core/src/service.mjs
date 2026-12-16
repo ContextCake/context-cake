@@ -45,7 +45,7 @@ import { countTokens, conceptText, warmTokenizer, TOKENIZER } from "./tokenize.m
 import { createTokenCountCache } from "./token-count-cache.mjs";
 import { resolveSettings, walkLimitsFrom } from "./settings.mjs";
 import {
-  assertInsideRoot, guardMutatingRequest, httpError, json, MIME, parseJson, readBody,
+  assertInsideRoot, guardRequest, httpError, json, MIME, parseJson, readBody,
 } from "./http-util.mjs";
 import {
   layerRootMap, listFilesApi, readFileApi, readLayerSection, relativeWithinRoot, serveRawApi,
@@ -69,7 +69,7 @@ import {
 
 // Re-exported so hosts (apps/playground/server.mjs) keep importing the shared
 // HTTP internals from the service, wherever they are actually defined.
-export { assertInsideRoot, guardMutatingRequest, httpError, json, MIME, readBody };
+export { assertInsideRoot, guardRequest, httpError, json, MIME, readBody };
 export { withDeadline };
 
 // Constant-time bearer comparison (hash both sides so lengths never diverge).
@@ -1843,8 +1843,8 @@ export function createEngineService({
     const isConsole = CONSOLE_DIR !== null && (p === "/console" || p.startsWith("/console/"));
     if (!isApi && !isConsole) return false;
     try {
-      // DNS-rebinding + CSRF guard on anything state-changing, before routing.
-      if (guardMutatingRequest(req, res)) return true;
+      // DNS-rebinding guard on every request, CSRF on writes, before routing.
+      if (guardRequest(req, res)) return true;
 
       if (isConsole) { serveConsole(p, res); return true; }
 

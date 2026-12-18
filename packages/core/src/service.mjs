@@ -1,3 +1,4 @@
+import { successfulRetrieval } from "./retrieval-events.mjs";
 import { createDiagnostics } from './diagnostics.mjs';
 // ContextCake engine HTTP service — the embeddable half of the playground
 // server. createEngineService() wraps the cascade engine (sources + resolver)
@@ -541,6 +542,7 @@ export function createEngineService({
                          //   the engine never reads a keychain itself and never
                          //   returns these over HTTP. See setTokens().
   telemetryStatus = () => null,
+  onConceptOpen,           // optional desktop host callback, receives no content
   assessmentProvider = null, // desktop-owned local transport; never gives a model write capabilities
 } = {}) {
   if (!manifestPath) throw new Error("createEngineService: manifestPath is required");
@@ -1902,11 +1904,19 @@ export function createEngineService({
       if (p === "/api/diagnostics" && req.method === "GET") { json(res, 200, diagnosticsSnapshotApi()); return true; }
       if (p === "/api/status") { json(res, 200, statusApi()); return true; }
       if (p === "/api/resolve") { json(res, 200, await diagnostics.measure("read", () => resolveOne(url.searchParams.get("concept")))); return true; }
+      if (p === "/api/concept-opened" && req.method === "POST" && token !== null && allowMutations && onConceptOpen) {
+        // The authenticated desktop renderer sends this only after showing a
+        // deliberate concept open. Cached details count without a second read.
+        onConceptOpen();
+        json(res, 200, { ok: true });
+        return true;
+      }
       if (p === "/api/resolve-all") { await streamResolveAll(res, await resolveAllApi(waitParam(url))); return true; }
       if (p === "/api/search") {
         const result = await diagnostics.measure("search", () => searchApi(url, waitParam(url)), { annotate: (r) => r.diag });
         const { diag, ...body } = result;
         json(res, 200, body);
+        if (body.hits.length > 0) successfulRetrieval.publish();
         return true;
       }
       if (p === "/api/discrepancy-assessment/models" && req.method === 'GET') {

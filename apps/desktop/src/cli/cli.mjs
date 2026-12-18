@@ -8,6 +8,8 @@
 // spawned engine entrypoint, and the observability launchers for `mcp` and
 // `doctor`. Commands, flags, and help all live in the engine's command table.
 import fs from 'node:fs'
+import { channel } from 'node:diagnostics_channel'
+import { queueWeeklyRetrieval, readWeeklyMetricsPolicy } from '../observability/weekly-retrieval.mjs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readCliVersion } from './version.mjs'
@@ -54,6 +56,16 @@ function invokedDirectly() {
 
 // Importable without running, so tests can check wrapSpawn.
 if (invokedDirectly()) {
-  const { main } = await import(pathToFileURL(path.join(engineSrc(), 'cli.mjs')).href)
-  await main(process.argv.slice(2), { version: readCliVersion(here), wrapSpawn })
+  const src = engineSrc()
+  const version = readCliVersion(here)
+  const { main } = await import(pathToFileURL(path.join(src, 'cli.mjs')).href)
+  if (fs.existsSync(path.join(here, '..', '..', 'app.asar'))) {
+    const { resolvePaths } = await import(pathToFileURL(path.join(src, 'platform-paths.mjs')).href)
+    const directory = resolvePaths().config
+    const policy = readWeeklyMetricsPolicy(path.join(here, '..', '..', 'app.asar', 'package.json'))
+    channel('contextcake:successful-retrieval').subscribe(() => {
+      queueWeeklyRetrieval({ directory, version, policy })
+    })
+  }
+  await main(process.argv.slice(2), { version, wrapSpawn })
 }

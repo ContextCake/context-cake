@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url'
 import { RELEASE_PLATFORMS } from './release-platforms.mjs'
+import { NPM_WEEKLY_ASSETS, weeklyRetrievalAsset } from '../apps/desktop/src/observability/weekly-retrieval.mjs'
 
 export const MCPB_INSTALL_METRIC_ASSET = 'mcpb-install-ping.txt'
 export const NPM_PACKAGE = 'contextcake'
@@ -52,6 +53,13 @@ export function summarizeAppMetrics(releases) {
         mcpbDownloads: sum(/\.mcpb$/i),
         confirmedFirstLaunches: sumNullable(perRow.map((row) => row.confirmedFirstLaunches)),
         confirmedMcpbActivations: mcpbInstallAsset ? Number(mcpbInstallAsset.download_count ?? 0) : null,
+        weeklyRetrievals: Object.fromEntries(
+          [...RELEASE_PLATFORMS.map((row) => weeklyRetrievalAsset({ platform: row.nodePlatform, arch: row.arch })),
+            ...NPM_WEEKLY_ASSETS].flatMap((name) => {
+            const asset = assets.find((candidate) => candidate.name === name)
+            return asset ? [[name, Number(asset.download_count ?? 0)]] : []
+          }),
+        ),
         platforms,
       }
     })
@@ -118,6 +126,17 @@ export function renderMarkdown(report) {
     lines.push(
       `| ${row.release} | ${row.installerDownloads} | ${row.updaterDownloads} | ${row.mcpbDownloads} | ${row.confirmedFirstLaunches ?? 'not tracked'} | ${row.confirmedMcpbActivations ?? 'not tracked'} | ${row.publishedAt?.slice(0, 10) ?? 'unknown'} |`,
     )
+  }
+  const activity = report.releases.filter((row) => Object.keys(row.weeklyRetrievals).length > 0)
+  if (activity.length > 0) {
+    lines.push('', '## Weekly retrieval pings, cumulative by release', '',
+      'Compare successive snapshots to see new pings. GitHub does not expose event dates.', '',
+      '| Release | Desktop and bundled tools | npm CLI and MCP |', '|---|---:|---:|')
+    for (const row of activity) {
+      const counts = Object.entries(row.weeklyRetrievals)
+      const total = (npm) => sumNullable(counts.filter(([name]) => name.startsWith('weekly-retrieval-npm-') === npm).map(([, count]) => count))
+      lines.push(`| ${row.release} | ${total(false) ?? 'not tracked'} | ${total(true) ?? 'not tracked'} |`)
+    }
   }
   if (report.npm) {
     lines.push('', '## Package-manager aggregates', '')

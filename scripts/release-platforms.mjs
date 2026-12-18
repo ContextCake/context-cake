@@ -21,6 +21,7 @@
 //   downloadAliases older site routes that also redirect here
 //   pingAsset       the content-free first-launch counter this row's app fetches
 //   legacyPingAsset the pre-table counter this row inherits in old releases
+import { weeklyRetrievalAsset } from '../apps/desktop/src/observability/weekly-retrieval.mjs'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -106,6 +107,7 @@ const KINDS = {
   updaters: (row, version) => [row.updaterName(version)],
   feeds: (row) => [row.feed],
   pings: (row) => [row.pingAsset],
+  'weekly-retrieval': (row) => [weeklyRetrievalAsset({ platform: row.nodePlatform, arch: row.arch })],
   // Every file whose bytes a person or the updater downloads gets a SHA256SUMS line.
   checksummed: (row, version) => [row.installerName(version), row.updaterName(version)],
 }

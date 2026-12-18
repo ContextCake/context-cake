@@ -60,6 +60,24 @@ install the new package with your package manager.
 
 ## Anonymous usage metrics
 
+For new desktop installs, ContextCake shows its usage metrics notice after you
+configure your first source. When sharing is enabled, the first successful
+search with results, a concept you open in the desktop app, or a successful
+concept read through the desktop-bundled CLI or MCP launcher, downloads a small GitHub release asset for the version and
+platform. A local marker shared by the app and bundled tools limits attempts to
+once per Monday-to-Sunday UTC week. GitHub receives ordinary request metadata,
+including the connecting IP address. The request includes no queries, files,
+paths, account data, device identifiers, or request body.
+
+You can disable this in **Settings → General → Anonymous usage metrics**.
+Existing desktop choices are preserved. Builds distributed under an explicit
+opt-out policy offer **Continue** and **Don't Share** before the first report.
+The public build uses an opt-in choice. Switching from an opt-out desktop build
+to an opt-in build asks again if you accepted the default. A prior decline is
+kept.
+
+### Earlier desktop installs
+
 ContextCake asks before sharing anonymous usage metrics. We use these aggregate
 counts to understand whether people can download and successfully open the app,
 and to improve installation, onboarding, and release quality.
@@ -121,7 +139,13 @@ local marker prevents repeat reports. Choosing not to share means no request;
 an error cannot delay the MCP server. This remains a directional aggregate,
 never an identity or a unique-person metric.
 
-The npm CLI adds no installation or runtime telemetry. Homebrew's anonymous
+The npm package runs no installation telemetry. On a new interactive
+`contextcake init`, it offers a choice before sharing the first successful
+retrieval each UTC week. The npm CLI and its MCP server share a local weekly
+marker. Existing configurations and non-interactive setup are excluded from
+enrollment. The npm CLI pauses reporting for an accepted default if the new
+build requires explicit opt-in. To turn off future requests, set `CONTEXTCAKE_NO_METRICS=1` in your
+CLI or MCP environment. CI is excluded. Homebrew's anonymous
 analytics, if a user leaves it enabled, are collected and controlled by
 Homebrew rather than ContextCake.
 

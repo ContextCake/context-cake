@@ -194,6 +194,8 @@ export function resetSettings() {
     },
   }
   if (typeof current.anonymousMetrics === 'boolean') next.anonymousMetrics = current.anonymousMetrics
+  if (current.weeklyMetricsNotice === true) next.weeklyMetricsNotice = true
+  if (current.weeklyMetricsConsent !== undefined) next.weeklyMetricsConsent = current.weeklyMetricsConsent
   if (current.mainWindow !== undefined) next.mainWindow = current.mainWindow
   return queueWrite(next)
 }

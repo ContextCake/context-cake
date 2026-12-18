@@ -2,6 +2,7 @@
 // Release-channel builders deliberately live outside packages/core: these tools
 // package the dependency-free engine but must never make the engine depend on a
 // package manager, a registry client, or a telemetry SDK.
+import { NPM_WEEKLY_ASSETS } from '../apps/desktop/src/observability/weekly-retrieval.mjs'
 import { createHash } from 'node:crypto'
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import fs from 'node:fs'
@@ -46,8 +47,8 @@ export const CHANNEL_METADATA_ASSETS = Object.freeze(['contextcake.rb', 'context
 // before making the release public.
 export function releaseAssetNames(version) {
   assertReleaseVersion(version)
-  const table = ['installers', 'updaters', 'feeds', 'pings'].flatMap((kind) => releaseFileNames({ version, kind }))
-  return [...table, mcpbName(version), npmTarballName(version), ...CHANNEL_METADATA_ASSETS, MCPB_INSTALL_METRIC_ASSET]
+  const table = ['installers', 'updaters', 'feeds', 'pings', 'weekly-retrieval'].flatMap((kind) => releaseFileNames({ version, kind }))
+  return [...table, mcpbName(version), npmTarballName(version), ...CHANNEL_METADATA_ASSETS, MCPB_INSTALL_METRIC_ASSET, ...NPM_WEEKLY_ASSETS]
 }
 
 // `uploaded` is the asset list GitHub reports for the draft ([{ name, size }]).
@@ -209,12 +210,15 @@ function run(command, args, options = {}) {
 
 export const NPM_POLICY_FIXTURES = ['capture-policy.json', 'context-policy.json']
 
-export async function buildNpmPackage({ version, outDir }) {
+export async function buildNpmPackage({ version, outDir, weeklyMetricsMode = 'opt-in' }) {
   assertReleaseVersion(version)
+  if (!['opt-in', 'opt-out'].includes(weeklyMetricsMode)) throw new Error('Invalid npm weekly metrics mode.')
   const output = path.resolve(outDir)
   await rm(output, { recursive: true, force: true })
   await cp(path.join(root, 'packages/npm/contextcake'), output, { recursive: true })
   await cp(path.join(root, 'packages/core/src'), path.join(output, 'engine'), { recursive: true })
+  await cp(path.join(root, 'apps/desktop/src/observability/weekly-retrieval.mjs'),
+    path.join(output, 'bin', 'retrieval-reporter.mjs'))
   // capture.mjs and classify-context.mjs read these from `<engine>/../fixtures`.
   // Without them `ingest` and `mcp --capture` fail with ENOENT. Only the two
   // policy files ship: the rest of fixtures/ is demo and test data.
@@ -224,6 +228,7 @@ export async function buildNpmPackage({ version, outDir }) {
   const packagePath = path.join(output, 'package.json')
   const pkg = JSON.parse(await readFile(packagePath, 'utf8'))
   pkg.version = version
+  pkg.contextcakeWeeklyMetricsMode = weeklyMetricsMode
   await writeFile(packagePath, `${JSON.stringify(pkg, null, 2)}\n`)
   return { dir: output, packagePath }
 }
@@ -271,7 +276,7 @@ export function assertHomebrewCask(cask, { version, digests }) {
   }
 }
 
-export async function writeReleaseChannelArtifacts({ version, distDir }) {
+export async function writeReleaseChannelArtifacts({ version, distDir, weeklyMetricsMode }) {
   assertReleaseVersion(version)
   await assertVersionAlignment(version)
   const dist = path.resolve(distDir)
@@ -298,7 +303,7 @@ export async function writeReleaseChannelArtifacts({ version, distDir }) {
 
   const npmStaging = await mkdtemp(path.join(os.tmpdir(), 'contextcake-npm-'))
   try {
-    await buildNpmPackage({ version, outDir: npmStaging })
+    await buildNpmPackage({ version, outDir: npmStaging, weeklyMetricsMode })
     await run('npm', ['pack', '--dry-run'], {
       cwd: npmStaging,
       env: { ...process.env, npm_config_ignore_scripts: 'true', npm_config_cache: path.join(npmStaging, '.npm-cache') },
@@ -312,5 +317,8 @@ export async function writeReleaseChannelArtifacts({ version, distDir }) {
   }
   const tarball = path.join(dist, npmTarballName(version))
   if (!fs.existsSync(tarball)) throw new Error(`npm pack did not create ${npmTarballName(version)}`)
+  for (const asset of [...releaseFileNames({ version, kind: 'weekly-retrieval' }), ...NPM_WEEKLY_ASSETS]) {
+    await writeFile(path.join(dist, asset), 'ContextCake weekly retrieval counter\n')
+  }
   return { installers, digests, mcpb: mcpb.file, npmTarball: tarball }
 }

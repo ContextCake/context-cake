@@ -47,6 +47,7 @@ import { restoreWindowState } from './window-state.mjs'
 
 import { createLocalGrafana } from '../observability/stack.mjs'
 import { grafanaLocation } from '../observability/locations.mjs'
+import { mayReportWeeklyRetrieval, prepareWeeklyRetrieval, readWeeklyMetricsPolicy, reportWeeklyRetrieval, weeklyRetrievalNotice } from '../observability/weekly-retrieval.mjs'
 let localGrafana = null
 function exitAfterObservability(code) {
   if (!localGrafana) return app.exit(code)
@@ -148,6 +149,8 @@ if (pinnedUserData) app.setPath('userData', pinnedUserData)
 // (`second-instance` below) and quits. Registration below still runs, because
 // ESM has no top-level return; the startup in whenReady checks this flag so a
 // losing instance never starts an engine or opens a window.
+const newMetricsInstall = app.isPackaged && !userDataSwitch && prepareWeeklyRetrieval(configDir())
+const weeklyMetricsPolicy = readWeeklyMetricsPolicy(path.join(app.getAppPath(), 'package.json'))
 const lostSingleInstanceLock = !app.requestSingleInstanceLock()
 if (lostSingleInstanceLock) {
   // A smoke run that yields to a running app proved nothing, so it fails
@@ -250,6 +253,11 @@ async function startEngine() {
     // Post-boot exits go to the bounded-restart path; boot failures reject
     // this await and stay with handleFatal's (correct) boot copy.
     onCrash: handleEngineCrash,
+    onRetrieval: newMetricsInstall ? () => {
+      if (readSettings().anonymousMetrics === true) {
+        void reportWeeklyRetrieval({ directory: configDir(), version: app.getVersion(), policy: weeklyMetricsPolicy })
+      }
+    } : undefined,
     onOutput: sinks ? (stream, chunk) => sinks[stream]?.(chunk) : undefined,
   })
   if (engineEpoch !== epoch) {
@@ -843,7 +851,7 @@ function installApplicationMenu() {
 
 function reportAnonymousFirstLaunch() {
   const settings = readSettings()
-  if (settings.anonymousMetrics !== true) return Promise.resolve({ status: 'disabled' })
+  if (newMetricsInstall || settings.anonymousMetrics !== true) return Promise.resolve({ status: 'disabled' })
   if (!installMetricAbortController || installMetricAbortController.signal.aborted) {
     installMetricAbortController = new AbortController()
   }
@@ -872,9 +880,17 @@ function cancelAnonymousFirstLaunch() {
   installMetricAbortController = null
 }
 
+function needsWeeklyMetricsNotice(settings) {
+  return newMetricsInstall && settings.anonymousMetrics !== false
+    && !mayReportWeeklyRetrieval(settings, weeklyMetricsPolicy)
+}
+
 async function ensureAnonymousMetricsPreference() {
-  const current = readSettings().anonymousMetrics
-  if (typeof current === 'boolean') return current
+  const settings = readSettings()
+  const current = settings.anonymousMetrics
+  const weekly = needsWeeklyMetricsNotice(settings)
+  if (current === false || (!weekly && typeof current === 'boolean')) return current
+  const optOut = weeklyMetricsPolicy === 'opt-out'
 
   // Parent the sheet the same way handleEngineCredentialFailure does. Now that
   // closing the last window no longer quits on macOS, this is reachable with no
@@ -890,12 +906,13 @@ async function ensureAnonymousMetricsPreference() {
     buttons: ['Share Anonymous Metrics', "Don't Share"],
     defaultId: 1,
     cancelId: 1,
+    ...(weekly ? weeklyRetrievalNotice(optOut) : {}),
   }
   const { response } = await (parent
     ? dialog.showMessageBox(parent, promptOptions)
     : dialog.showMessageBox(promptOptions))
   const enabled = response === 0
-  const { written } = writeLocalSettings({ anonymousMetrics: enabled })
+  const { written } = writeLocalSettings({ anonymousMetrics: enabled, ...(weekly ? { weeklyMetricsNotice: true, weeklyMetricsConsent: enabled ? (optOut ? 'default' : 'explicit') : 'declined' } : {}) })
   // A metrics-only preference must never turn a writable-settings problem into
   // a fatal app startup. Without a persisted opt-in, do not report — which is
   // why this one caller waits for its own queued write instead of assuming it.
@@ -1174,7 +1191,13 @@ handleTrustedIpc('preferences:set', async (_context, candidate) => {
   const pending = []
   const record = (write) => { next = write.settings; pending.push(write.written) }
   if (Object.keys(synced).length > 0) record(writeSettings(synced))
-  if (anonymousMetrics !== undefined) record(writeLocalSettings({ anonymousMetrics }))
+  if (anonymousMetrics !== undefined) {
+    const choice = anonymousMetrics ? 'explicit' : 'declined'
+    record(writeLocalSettings({
+      anonymousMetrics,
+      ...(current.weeklyMetricsNotice === true ? { weeklyMetricsConsent: choice } : {}),
+    }))
+  }
   if (reducedTransparency !== undefined) record(writeLocalSettings({ reducedTransparency }))
 
   // Appearance is applied before the disk answers, deliberately: the choice is
@@ -2096,7 +2119,9 @@ app.whenReady().then(async () => {
   // Settings. Development and smoke builds never show the
   // prompt or report.
   if (app.isPackaged) {
-    if (shouldDeferConsentPrompt({ storedPreference: readSettings().anonymousMetrics, manifest: readManifestConfig() })) {
+    const settings = readSettings()
+    const storedPreference = needsWeeklyMetricsNotice(settings) ? undefined : settings.anonymousMetrics
+    if (shouldDeferConsentPrompt({ storedPreference, manifest: readManifestConfig() })) {
       consentPromptDeferred = true
     } else {
       await ensureAnonymousMetricsPreference()

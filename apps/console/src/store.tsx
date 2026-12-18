@@ -462,10 +462,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!source.setActiveSource) return
     source.setActiveSource(filesScope)
   }, [source, filesScope])
-  const setSelConcept = useCallback((id: string) => {
-    setConceptRouteMode('deep')
-    setSelConceptState(id)
-  }, [])
   const [queries, setQueries] = useState<Partial<Record<ViewId, string>>>({})
   const query = queries[view] ?? ''
   const setQuery = useCallback((value: string) => setQueries((current) => ({ ...current, [viewRef.current]: value })), [])
@@ -517,13 +513,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // NB: `selConceptRef` (declared with the other selection refs below) is
   // read inside readAll — the binding exists by the time any async pass runs.
 
+  const deliberateOpenRef = useRef('')
+  const recordDeliberateOpen = useCallback((id: string) => {
+    if (deliberateOpenRef.current !== id) return
+    deliberateOpenRef.current = ''
+    if (window.__CC_DESKTOP && source.mode === 'live') source.recordConceptOpen?.()
+  }, [source])
   const detailRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const loadConceptDetail = useCallback(async (id: string) => {
     // Only rows born compact load: demo-bundle rows and the legacy
     // resolve-all fallback are already full, and compactRef only holds rows
     // the graph-first path created.
     if (!compactRef.current.has(id)) return
-    if (loadedDetailsRef.current.includes(id)) return
+    if (loadedDetailsRef.current.includes(id)) {
+      recordDeliberateOpen(id)
+      return
+    }
     const world = worldRef.current
     if (detailInFlightRef.current.get(id) === world) return
     detailInFlightRef.current.set(id, world)
@@ -533,6 +538,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const buckets = bucketsRef.current
       if (!buckets || !compactRef.current.has(id)) return
       const full = adaptConcept(resolved, buckets)
+      recordDeliberateOpen(id)
       const order = loadedDetailsRef.current.filter((held) => held !== id)
       order.push(id)
       // Bounded: the whole point of graph-first is that the renderer never
@@ -560,7 +566,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       if (detailInFlightRef.current.get(id) === world) detailInFlightRef.current.delete(id)
     }
-  }, [source])
+  }, [source, recordDeliberateOpen])
+
+  const setSelConcept = useCallback((id: string) => {
+    deliberateOpenRef.current = id
+    setConceptRouteMode('deep')
+    setSelConceptState(id)
+    if (id) void loadConceptDetail(id)
+  }, [loadConceptDetail])
 
   // The detail follows the selection. Runs in the provider (not a view) so
   // every surface that shows the selected concept shares one loader.
@@ -850,7 +863,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (pendingId && compact.some((c) => c.id === pendingId)) {
         setView('concepts')
         setConceptRouteMode('deep')
-        setSelConcept(pendingId)
+        setSelConceptState(pendingId)
         pendingConceptRef.current = undefined
       } else if (!indexing) {
         setSelConceptState((prev) => prev || compact[0]?.id || '')
@@ -1134,10 +1147,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
    */
   const openConcept = useCallback((id: string) => {
     if (!dispatchNavigationGuard()) return
-    setConceptRouteMode('deep')
-    setSelConceptState(id)
+    setSelConcept(id)
     setViewState('concepts')
-  }, [])
+  }, [setSelConcept])
 
   useEffect(() => {
     document.title = titleForView(view)

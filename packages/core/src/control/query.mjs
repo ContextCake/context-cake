@@ -14,6 +14,7 @@
 // way the service reads it (quarantined), and a source that cannot answer is
 // left out of the query and named in `coverage` (spec §5.2).
 
+import { successfulRetrieval } from "../retrieval-events.mjs";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -292,6 +293,7 @@ export async function searchConceptsOperation({ query, limit = 10, source = null
       const checked = afterReads(session, rows).map((row) => (unread.has(row.name)
         ? { ...row, status: "partial", reason: [row.reason, `${unread.get(row.name)} document(s) could not be read`].filter(Boolean).join("; ") }
         : row));
+      if (hits.length > 0) successfulRetrieval.publish();
       return { data: { hits }, coverage: coverageFrom(checked) };
     } finally {
       session.signal?.removeEventListener("abort", stop);
@@ -316,7 +318,9 @@ export async function readConceptOperation({ conceptId, ...scope }) {
     if (await hasRecordedResolutions(session)) rows = (await listSources(session)).rows;
     const coverage = coverageFrom(rows);
     const data = await applyRecorded(session, resolved, { coverageComplete: coverage.complete });
-    return { data, coverage, markdown: assembleMarkdown(data, { retentionDays: session.liveLayer?.retentionDays ?? 14 }) };
+    const markdown = assembleMarkdown(data, { retentionDays: session.liveLayer?.retentionDays ?? 14 });
+    successfulRetrieval.publish();
+    return { data, coverage, markdown };
   });
 }
 

@@ -26,6 +26,7 @@
 // port. Same reasoning, same guarantee — never argv, never the child's env.
 
 import http from 'node:http'
+import { channel } from 'node:diagnostics_channel'
 import path from 'node:path'
 import { createTelemetry } from '../observability/telemetry.mjs'
 import crypto from 'node:crypto'
@@ -51,6 +52,7 @@ async function start() {
 
   const { createEngineService } = await import(pathToFileURL(serviceModule).href)
   const telemetry = createTelemetry({ configPath: path.join(path.dirname(manifestPath), 'local-observability.json') });
+  channel('contextcake:successful-retrieval').subscribe(() => post({ type: 'retrieval' }))
   const token = crypto.randomBytes(32).toString('hex')
   const service = createEngineService({
     manifestPath,
@@ -58,6 +60,7 @@ async function start() {
     token,
     assessmentProvider: createLocalContextAssessor(),
     telemetryStatus: telemetry.status,
+    onConceptOpen: () => post({ type: 'retrieval' }),
   })
 
   const server = http.createServer((req, res) => {

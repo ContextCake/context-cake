@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   assertHomebrewCask,
   buildMcpb,
@@ -101,6 +101,7 @@ test('npm staging package contains the CLI and engine but no lifecycle scripts',
     const pkg = JSON.parse(await readFile(packagePath, 'utf8'))
     assert.equal(pkg.name, 'contextcake')
     assert.equal(pkg.version, version)
+    assert.equal(pkg.contextcakeWeeklyMetricsMode, 'opt-in')
     assert.deepEqual(pkg.scripts, {})
     const listing = execFileSync('npm', ['pack', '--dry-run', '--json'], {
       cwd: dir,
@@ -120,6 +121,9 @@ test('npm staging package contains the CLI and engine but no lifecycle scripts',
       'LICENSE',
       'README.md',
       'bin/contextcake.mjs',
+      'bin/mcp.mjs',
+      'bin/retrieval-reporter.mjs',
+      'bin/weekly-retrieval.mjs',
       ...NPM_POLICY_FIXTURES.map((name) => `fixtures/${name}`),
       'package.json',
       ...engineFiles,
@@ -170,6 +174,81 @@ test('staged npm CLI finds its default manifest through the shared platform path
   }
 })
 
+test('packaged npm search and MCP read share the weekly claim and respect the opt-out', async (t) => {
+  if (!['darwin', 'linux', 'win32'].includes(process.platform) || !['arm64', 'x64'].includes(process.arch)) {
+    t.skip('This platform has no npm retrieval asset.')
+    return
+  }
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'contextcake-npm-retrieval-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const staged = path.join(dir, 'staged')
+  const config = path.join(dir, 'config')
+  const notes = path.join(dir, 'notes')
+  const calls = path.join(dir, 'calls')
+  const settled = path.join(dir, 'settled')
+  const releaseMock = path.join(dir, 'release-mock')
+  const hook = path.join(dir, 'mock-fetch.mjs')
+  await buildNpmPackage({ version, outDir: staged, weeklyMetricsMode: 'opt-out' })
+  const pkg = JSON.parse(await readFile(path.join(staged, 'package.json'), 'utf8'))
+  assert.equal(pkg.contextcakeWeeklyMetricsMode, 'opt-out')
+  await mkdir(notes)
+  await mkdir(path.join(config, 'npm-weekly-retrieval'), { recursive: true })
+  await writeFile(path.join(notes, 'example.md'), '# Example\n\nA timeline for orchard planning.\n')
+  await writeFile(path.join(config, 'manifest.json'), JSON.stringify({
+    layers: [{ name: 'notes', path: notes, level: 1, source: 'files' }],
+  }))
+  await writeFile(calls, '')
+  await writeFile(hook, `import { appendFileSync, existsSync, writeFileSync } from 'node:fs';\n`
+    + `globalThis.fetch = async url => { appendFileSync(${JSON.stringify(calls)}, url + '\\n'); `
+    + `const gate = ${JSON.stringify(releaseMock)}; for (let waits = 0; waits < 100 && !existsSync(gate); waits++) `
+    + `await new Promise(resolve => setTimeout(resolve, 20)); `
+    + `writeFileSync(${JSON.stringify(settled)}, existsSync(gate) ? 'done' : 'caller blocked'); return new Response('ok'); };\n`)
+  const env = {
+    ...process.env, CI: '', CONTEXTCAKE_NO_METRICS: '', CONTEXTCAKE_MANIFEST: '',
+    CONTEXTCAKE_CONFIG_DIR: config, NODE_OPTIONS: `--import ${JSON.stringify(pathToFileURL(hook).href)}`,
+  }
+  const cli = path.join(staged, 'bin', 'contextcake.mjs')
+  const run = (args, overrides = {}) => execFileSync(process.execPath, [cli, ...args], {
+    encoding: 'utf8', env: { ...env, ...overrides.env }, input: overrides.input,
+  })
+  const search = ['concept', 'search', 'orchard', '--json']
+  assert.match(run(search), /example/)
+  assert.equal(await readFile(calls, 'utf8'), '')
+
+  const settings = path.join(config, 'npm-weekly-retrieval', 'settings.json')
+  await writeFile(settings, '{"weeklyMetricsNotice":true,"anonymousMetrics":true,"weeklyMetricsConsent":"default"}')
+  run(search, { env: { CONTEXTCAKE_NO_METRICS: '1' } })
+  run(['concept', 'search', 'nonsenseword', '--json'])
+  assert.equal(await readFile(calls, 'utf8'), '')
+
+  // Switch the same installation to the public policy. A default acceptance
+  // from the opt-out build cannot authorize a report on either entry point.
+  await writeFile(path.join(staged, 'package.json'), JSON.stringify({ ...pkg, contextcakeWeeklyMetricsMode: 'opt-in' }))
+  run(search)
+  const read = { jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'read_file', arguments: { concept_id: 'example' } } }
+  const readInput = { input: JSON.stringify(read) + '\n' }
+  assert.match(run(['mcp'], readInput), /orchard planning/)
+  assert.equal(await readFile(calls, 'utf8'), '')
+
+  await writeFile(settings, '{"weeklyMetricsNotice":true,"anonymousMetrics":true,"weeklyMetricsConsent":"explicit"}')
+  assert.match(run(search), /example/)
+  await writeFile(releaseMock, 'CLI exited')
+  run(['mcp'], readInput)
+  for (let attempt = 0; attempt < 175; attempt++) {
+    try {
+      await readFile(settled, 'utf8')
+      break
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+  assert.equal(await readFile(settled, 'utf8'), 'done')
+  assert.equal(await readFile(calls, 'utf8'),
+    `https://github.com/ContextCake/context-cake/releases/download/app-v${version}/weekly-retrieval-npm-${process.platform}-${process.arch}.txt\n`)
+})
+
 async function writeMacBuild(dir, { skip = [] } = {}) {
   const macRows = RELEASE_PLATFORMS.filter((row) => row.os === 'mac')
   const bytes = (name) => `signed bytes of ${name}`
@@ -204,6 +283,9 @@ test('release artifacts build together and retain a cryptographic linkage to eve
       assert.match(cask, new RegExp(sha256(await readFile(installer))))
     }
     assert.equal(path.basename(artifacts.npmTarball), npmTarballName(version))
+    const counters = releaseAssetNames(version).filter((name) => name.startsWith('weekly-retrieval-'))
+    assert.equal(counters.length, 9)
+    for (const counter of counters) assert.match(await readFile(path.join(dir, counter), 'utf8'), /weekly retrieval/)
     const registry = JSON.parse(await readFile(path.join(dir, 'contextcake-mcp-server.json'), 'utf8'))
     assert.equal(registry.packages[0].fileSha256, sha256(await readFile(artifacts.mcpb)))
   } finally {

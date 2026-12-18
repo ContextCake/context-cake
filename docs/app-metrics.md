@@ -78,7 +78,7 @@ started server downloads the release's tiny `mcpb-install-ping.txt` file once
 per local marker. The request contains no ContextCake manifest, local path,
 tool input, knowledge content, prompt, or account identifier.
 
-The npm CLI has no install-time or runtime telemetry. npm counts registry
+The npm CLI has no install-time telemetry. npm counts registry
 downloads independently. Homebrew likewise owns its optional anonymous
 analytics; ContextCake does not add a second request to a `brew install`.
 
@@ -88,3 +88,23 @@ separate contact/updates registration once it is launched; that opt-in will
 store only the submitted contact information and consent timestamp, never be
 joined to anonymous download or activation events. Until that service is live,
 the product does not request an email address.
+
+
+## Weekly retrieval counts
+
+New desktop and standalone npm installs can share one successful retrieval
+count per UTC week after the setup notice and choice. The standalone npm
+channel and the desktop-bundled tools use separate counters. Each request
+downloads a versioned GitHub asset named `weekly-retrieval-*.txt`. Release
+snapshots record cumulative asset counts, so differences between snapshots
+measure new pings during that interval. GitHub provides neither event
+timestamps nor unique-user counts. A failed request is not retried in the
+same week.
+
+The public build prompts for opt-in. For a distribution limited to users
+covered by an approved opt-out policy, package the desktop build with
+`--config.extraMetadata.contextcakeWeeklyMetricsMode=opt-out`, or pass
+`--weekly-metrics opt-out` to `scripts/build-distribution-artifacts.mjs`. The opt-out build still
+shows the notice and offers a decline before sending. An accepted default does
+not enable reporting in a build that requires explicit opt-in. Distribution scope is a
+release decision rather than inferred from OS settings or locale.

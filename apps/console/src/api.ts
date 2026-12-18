@@ -134,6 +134,7 @@ export interface DataSource {
    * demo mode where nothing indexes.
    */
   setActiveSource(name: string | null): void
+  recordConceptOpen?(): void
   /**
    * The power-user activity feed (GET /api/indexing/activity): per-source
    * rate/ETA, pass history, warning samples, and the engine's event ring.
@@ -635,6 +636,11 @@ class LiveSource implements DataSource {
     // here is worth surfacing to the user or retrying.
     void this.request('/api/active-source', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }),
+    }).catch(() => {})
+  }
+  recordConceptOpen(): void {
+    void this.request('/api/concept-opened', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
     }).catch(() => {})
   }
   async indexingActivity(): Promise<IndexingActivity | null> {

@@ -11,7 +11,7 @@ import { StoreProvider, useStore } from './store'
 
 const mocks = vi.hoisted(() => ({
   graph: vi.fn(), resolveAll: vi.fn(), conflictResolutions: vi.fn(), status: vi.fn(),
-  resolve: vi.fn(), discrepancies: vi.fn(),
+  resolve: vi.fn(), discrepancies: vi.fn(), recordConceptOpen: vi.fn(),
   discrepancyDetail: vi.fn(), decideDiscrepancy: vi.fn(), decideDiscrepancies: vi.fn(),
   // The graph-first path only exists against an engine that serves
   // /api/discrepancies; most cases here predate it and pin the legacy
@@ -28,6 +28,7 @@ vi.mock('./api', async () => {
       graph: mocks.graph,
       resolveAll: mocks.resolveAll,
       resolve: mocks.resolve,
+      recordConceptOpen: mocks.recordConceptOpen,
       listConcepts: vi.fn(),
       status: mocks.status,
       conflictResolutions: mocks.conflictResolutions,
@@ -45,7 +46,7 @@ let root: Root
 
 /** Renders the store's load state so assertions read it from the DOM. */
 function Probe() {
-  const { load, concepts, sources, reload, retryNow, view, selConcept, filesScope, filesPath, openFilesScope, setView, setFilesScope, setFilesPath } = useStore()
+  const { load, concepts, sources, reload, retryNow, view, selConcept, filesScope, filesPath, openFilesScope, setView, setFilesScope, setFilesPath, openConcept } = useStore()
   const selected = concepts.find((c) => c.id === selConcept)
   return (
     <div
@@ -70,6 +71,8 @@ function Probe() {
       <button type="button" onClick={() => openFilesScope('team-docs')}>browse team-docs</button>
       <button type="button" onClick={() => setFilesPath('team-docs/notes/a.md')}>open a.md</button>
       <button type="button" onClick={() => setFilesScope(null)}>clear scope</button>
+      <button type="button" onClick={() => openConcept('a')}>open a</button>
+      <button type="button" onClick={() => openConcept('b')}>open b</button>
     </div>
   )
 }
@@ -121,6 +124,7 @@ beforeEach(() => {
   document.body.appendChild(container)
   root = createRoot(container)
   mocks.graph.mockReset()
+  mocks.recordConceptOpen.mockReset()
   mocks.resolveAll.mockReset()
   mocks.conflictResolutions.mockReset()
   mocks.status.mockReset()
@@ -790,6 +794,33 @@ describe('graph-first bootstrap', () => {
     expect(probe().dataset.selSections).toBe('1')
     // Still zero corpus downloads after the detail landed.
     expect(mocks.resolveAll).not.toHaveBeenCalled()
+  })
+
+  it('counts deliberate desktop opens of cached and newly loaded concepts, but not bootstrap', async () => {
+    const originalDesktop = window.__CC_DESKTOP
+    window.__CC_DESKTOP = {} as NonNullable<typeof window.__CC_DESKTOP>
+    try {
+      mocks.flags.withDiscrepancies = true
+      mocks.graph.mockResolvedValue(graphWithRows([graphRow('a'), graphRow('b')]))
+      mocks.discrepancies.mockResolvedValue(emptyDiscrepancies)
+      mocks.resolve.mockImplementation(async (id: string) => conceptPayload(id))
+      await act(async () => root.render(<StoreProvider><Probe /></StoreProvider>))
+      expect(mocks.resolve).toHaveBeenCalledWith('a')
+      expect(mocks.recordConceptOpen).not.toHaveBeenCalled()
+
+      const click = async (label: string) => {
+        const button = [...container.querySelectorAll('button')].find((item) => item.textContent === label)
+        await act(async () => button!.click())
+      }
+      await click('open a')
+      expect(mocks.resolve).toHaveBeenCalledTimes(1)
+      expect(mocks.recordConceptOpen).toHaveBeenCalledTimes(1)
+      await click('open b')
+      expect(mocks.resolve).toHaveBeenCalledWith('b')
+      expect(mocks.recordConceptOpen).toHaveBeenCalledTimes(2)
+    } finally {
+      window.__CC_DESKTOP = originalDesktop
+    }
   })
 
   it('gives compact rows their dissent surface from the discrepancies payload', async () => {

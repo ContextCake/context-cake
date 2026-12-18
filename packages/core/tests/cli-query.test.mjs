@@ -86,39 +86,62 @@ async function fixture(t, { extraLayers = [], profiles = {} } = {}) {
   return { home, personal, team };
 }
 
-async function startService(t, manifestPath) {
-  const service = createEngineService({ manifestPath });
+async function startService(t, manifestPath, options = {}) {
+  const service = createEngineService({ manifestPath, ...options });
   const server = http.createServer(async (req, res) => {
     if (await service.handleRequest(req, res)) return;
     res.writeHead(404);
     res.end();
   });
-  t.after(async () => {
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
     service.close();
     server.closeAllConnections();
     if (server.listening) await new Promise((resolve) => server.close(resolve));
-  });
+  };
+  t.after(close);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
-  const get = async (route, params = {}) => {
+  const get = async (route, params = {}, headers) => {
     const url = new URL(`http://127.0.0.1:${server.address().port}${route}`);
     url.search = new URLSearchParams(params);
-    const response = await fetch(url);
+    const response = await fetch(url, { headers });
     return { status: response.status, body: await response.json() };
   };
-  get.post = async (route, body) => {
+  get.post = async (route, body, headers) => {
     const origin = `http://127.0.0.1:${server.address().port}`;
-    const response = await fetch(`${origin}${route}`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify(body) });
+    const response = await fetch(`${origin}${route}`, { method: "POST", headers: { "content-type": "application/json", origin, ...headers }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() };
   };
+  get.close = close;
   return get;
 }
 
 function apiPost(api, route, body) {
   return api.post(route, body);
 }
+
+test("desktop concept activity requires a deliberate authenticated POST", async (t) => {
+  const { home } = await fixture(t);
+  let opens = 0;
+  const token = "test-desktop-token";
+  const api = await startService(t, home.manifestPath, { token, onConceptOpen: () => { opens += 1; } });
+  try {
+    const auth = { authorization: `Bearer ${token}` };
+    assert.equal((await api("/api/resolve", { concept: "decisions/primary-db" }, auth)).status, 200);
+    assert.equal((await api.post("/api/concept-opened", {})).status, 401);
+    assert.equal((await api.post("/api/concept-opened", {}, { ...auth, origin: "https://example.invalid" })).status, 403);
+    assert.equal(opens, 0);
+    assert.equal((await api.post("/api/concept-opened", {}, auth)).status, 200);
+    assert.equal(opens, 1);
+  } finally {
+    await api.close();
+  }
+});
 
 async function startMcp(t, manifestPath, cwd) {
   const child = spawn(process.execPath, [MCP_SERVER, "--manifest", manifestPath], { cwd, stdio: ["pipe", "pipe", "pipe"] });

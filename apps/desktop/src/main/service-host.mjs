@@ -44,6 +44,7 @@ async function ensureConfig(withManifestLockAsync, writeContextManifest) {
  *
  * @param {{
  *   onCrash?: (err: Error) => void,
+ *   onRetrieval?: () => void,
  *   onOutput?: (stream: 'stdout' | 'stderr', chunk: Buffer | string) => void,
  * }} [options] `onCrash` fires only for an exit the app did not ask for; the
  *   app cannot work without the engine, so the caller treats it as fatal.
@@ -51,7 +52,7 @@ async function ensureConfig(withManifestLockAsync, writeContextManifest) {
  *   into the engine log); the chunks are ALSO forwarded to this process's own
  *   stdio, so `npm run dev` in a terminal loses nothing.
  */
-export async function startEngineService({ onCrash, onOutput } = {}) {
+export async function startEngineService({ onCrash, onOutput, onRetrieval } = {}) {
   const { serviceModule, consoleDist } = enginePaths()
   const manifestModule = path.join(path.dirname(serviceModule), 'manifest.mjs')
   const {
@@ -184,6 +185,7 @@ export async function startEngineService({ onCrash, onOutput } = {}) {
         fail(new Error(message.message || 'The ContextCake engine failed to start.'))
         return
       }
+      if (message.type === 'retrieval') onRetrieval?.()
       if (message.type === 'ack') acks.settle(message.id)
     })
 

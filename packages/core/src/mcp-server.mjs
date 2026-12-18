@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { successfulRetrieval } from "./retrieval-events.mjs";
 import { createDiagnostics } from './diagnostics.mjs';
 const diagnostics = createDiagnostics({ role: 'mcp' });
 
@@ -410,9 +411,14 @@ async function handleMessage(message) {
 async function callTool(name, toolArgs) {
   if (name === "search") {
     const { hits } = await diagnostics.measure("search", () => search(toolArgs), { annotate: (result) => result?.diag });
+    if (hits.length > 0) successfulRetrieval.publish();
     return hits;
   }
-  if (name === "read_file") return await diagnostics.measure("read", () => readFileTool(toolArgs));
+  if (name === "read_file") {
+    const result = await diagnostics.measure("read", () => readFileTool(toolArgs));
+    successfulRetrieval.publish();
+    return result;
+  }
   if (name === "list_concepts") return await listConcepts(toolArgs);
   if (name === "get_links") return await getLinks(toolArgs);
   if (name === "find_captures") return await findCaptures(toolArgs);

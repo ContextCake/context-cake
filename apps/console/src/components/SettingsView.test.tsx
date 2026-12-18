@@ -475,7 +475,8 @@ describe('SettingsView', () => {
 
     await act(async () => button('Privacy').click())
     expect(container.textContent).toContain('Anonymous metrics')
-    expect(container.textContent).toContain('one-time successful-open signal')
+    expect(container.textContent).toContain('one count per week after a successful search or retrieval')
+    expect(container.textContent).toContain('one-time successful-open count')
     expect(container.textContent).toContain('It excludes files, paths, prompts, document content')
     const toggle = container.querySelector<HTMLInputElement>('input[aria-label="Share anonymous usage metrics"]')
     expect(toggle?.checked).toBe(true)

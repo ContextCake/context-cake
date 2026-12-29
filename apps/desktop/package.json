@@ -34,11 +34,11 @@
     "dist:linux": "npm run renderer && node scripts/dist-linux.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.120.0",
+    "@supabase/supabase-js": "2.121.0",
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "electron": "^45.7.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
   },
   "overrides": {
